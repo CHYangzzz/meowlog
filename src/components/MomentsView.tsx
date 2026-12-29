@@ -9,8 +9,6 @@ import {
   Plus,
   Radio,
   Trash2,
-  Volume2,
-  VolumeX,
   X,
 } from 'lucide-react';
 import { CatProfile, GrowthMoment, MomentMediaItem, SyncConfig } from '../types';
@@ -120,115 +118,67 @@ const LivePhotoCard: React.FC<{
   );
 };
 
-/** 全屏相册查看器：支持多图左右跟手滑动切换、页码/圆点指示、左右键切换与视频自动播放 */
+/** 全屏相册查看器：采用 iOS 原生 CSS Scroll Snap 横向惯性滑动，跟手丝滑 */
 const LightboxMediaViewer: React.FC<{
   items: MomentMediaItem[];
   initialIndex: number;
   onClose: () => void;
 }> = ({ items, initialIndex, onClose }) => {
   const [index, setIndex] = useState(initialIndex);
-  const [dragX, setDragX] = useState(0);
-  const [mutedFallback, setMutedFallback] = useState(false);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const swipedRef = useRef(false);
-
-  const item = items[index] ?? items[0];
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const total = items.length;
 
-  const goPrev = () => setIndex((i) => Math.max(0, i - 1));
-  const goNext = () => setIndex((i) => Math.min(total - 1, i + 1));
-
-  const attemptAutoPlay = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = false;
-    const p = v.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {
-        v.muted = true;
-        setMutedFallback(true);
-        v.play().catch(() => undefined);
+  const scrollToIndex = (targetIdx: number, smooth = true) => {
+    const clamped = Math.max(0, Math.min(total - 1, targetIdx));
+    const el = scrollerRef.current;
+    if (el) {
+      el.scrollTo({
+        left: clamped * el.clientWidth,
+        behavior: smooth ? 'smooth' : 'auto',
       });
     }
+    setIndex(clamped);
   };
 
   useEffect(() => {
-    if (!item?.videoUrl) return;
-    setMutedFallback(false);
-    const t = window.setTimeout(attemptAutoPlay, 30);
-    return () => window.clearTimeout(t);
-  }, [item?.id, item?.videoUrl]);
+    const el = scrollerRef.current;
+    if (!el) return;
+    // 初始直接定位到点击的那一张（无动画闪烁）
+    el.scrollLeft = initialIndex * el.clientWidth;
+  }, [initialIndex]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
-      else if (e.key === 'ArrowLeft') goPrev();
-      else if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') scrollToIndex(index - 1);
+      else if (e.key === 'ArrowRight') scrollToIndex(index + 1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [total, onClose]);
+  }, [index, total, onClose]);
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
-    swipedRef.current = false;
-    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-  };
-
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!touchStartRef.current || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - touchStartRef.current.x;
-    const dy = e.touches[0].clientY - touchStartRef.current.y;
-    if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
-      swipedRef.current = true;
-      // 边界阻尼感
-      const atEdge = (index === 0 && dx > 0) || (index === total - 1 && dx < 0);
-      setDragX(atEdge ? dx * 0.3 : dx);
+  const handleScroll = () => {
+    const el = scrollerRef.current;
+    if (!el || el.clientWidth === 0) return;
+    const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
+    if (nextIdx !== index && nextIdx >= 0 && nextIdx < total) {
+      setIndex(nextIdx);
     }
   };
 
-  const handleTouchEnd = () => {
-    if (Math.abs(dragX) > 48) {
-      if (dragX < 0 && index < total - 1) goNext();
-      else if (dragX > 0 && index > 0) goPrev();
-    }
-    setDragX(0);
-    touchStartRef.current = null;
-  };
-
-  const handleToggleMute = () => {
-    const v = videoRef.current;
-    if (!v) return;
-    v.muted = !v.muted;
-    setMutedFallback(v.muted);
-    if (v.paused) v.play().catch(() => undefined);
-  };
-
-  if (!item) return null;
+  if (total === 0) return null;
 
   return (
-    <div
-      onClick={() => {
-        if (!swipedRef.current) onClose();
-      }}
-      onTouchStart={total > 1 ? handleTouchStart : undefined}
-      onTouchMove={total > 1 ? handleTouchMove : undefined}
-      onTouchEnd={total > 1 ? handleTouchEnd : undefined}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/94 p-4 select-none touch-pan-y"
-    >
+    <div className="fixed inset-0 z-50 flex flex-col bg-black/95 select-none">
       {/* 顶部页码 + 关闭按钮 */}
-      <div className="safe-top absolute left-0 right-0 top-0 z-20 flex items-center justify-between px-4 pt-4">
-        <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
+      <div className="safe-top absolute left-0 right-0 top-0 z-20 flex items-center justify-between px-4 pt-4 pointer-events-none">
+        <span className="pointer-events-auto rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white backdrop-blur-xs">
           {index + 1} / {total}
         </span>
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onClose();
-          }}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs active:scale-95"
+          onClick={onClose}
+          className="pointer-events-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs active:scale-95"
         >
           <X className="h-5 w-5" />
         </button>
@@ -238,10 +188,7 @@ const LightboxMediaViewer: React.FC<{
       {total > 1 && index > 0 && (
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            goPrev();
-          }}
+          onClick={() => scrollToIndex(index - 1)}
           className="absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs active:scale-90"
           aria-label="上一张"
         >
@@ -251,10 +198,7 @@ const LightboxMediaViewer: React.FC<{
       {total > 1 && index < total - 1 && (
         <button
           type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            goNext();
-          }}
+          onClick={() => scrollToIndex(index + 1)}
           className="absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-xs active:scale-90"
           aria-label="下一张"
         >
@@ -262,68 +206,51 @@ const LightboxMediaViewer: React.FC<{
         </button>
       )}
 
-      {/* 当前照片/视频（带跟手平移效果） */}
+      {/* 原生横向 Scroll Snap 相册轨道 */}
       <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative max-w-full max-h-[78vh] transition-transform duration-150 ease-out"
-        style={{
-          transform: dragX ? `translateX(${dragX}px)` : undefined,
-          transitionDuration: dragX ? '0ms' : '180ms',
-        }}
+        ref={scrollerRef}
+        onScroll={handleScroll}
+        className="flex h-full w-full overflow-x-auto overflow-y-hidden snap-x snap-mandatory no-scrollbar"
+        style={{ WebkitOverflowScrolling: 'touch' }}
       >
-        {item.videoUrl ? (
-          <video
-            key={item.id}
-            ref={videoRef}
-            src={item.videoUrl}
-            poster={hasRealThumb(item) ? item.url : undefined}
-            controls
-            autoPlay
-            playsInline
-            preload="auto"
-            loop={item.kind === 'live'}
-            onLoadedData={attemptAutoPlay}
-            className="max-h-[76vh] max-w-full rounded-2xl bg-black"
-          />
-        ) : (
-          <img
-            key={item.id}
-            src={item.url}
-            alt={`成长照片 ${index + 1}`}
-            draggable={false}
-            className="max-h-[78vh] max-w-full rounded-2xl object-contain"
-          />
-        )}
-      </div>
-
-      {/* 视频声音开关 */}
-      {item.videoUrl && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="mt-3 flex items-center gap-2"
-        >
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs active:scale-95"
+        {items.map((it, idx) => (
+          <div
+            key={it.id}
+            onClick={onClose}
+            className="flex h-full w-full shrink-0 snap-center snap-always items-center justify-center px-3 py-16"
           >
-            {mutedFallback ? <VolumeX className="h-3.5 w-3.5 text-amber-300" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300" />}
-            <span>{mutedFallback ? '点此开启声音' : '声音已开启'}</span>
-          </button>
-        </div>
-      )}
+            {it.videoUrl ? (
+              <video
+                src={it.videoUrl}
+                poster={hasRealThumb(it) ? it.url : undefined}
+                controls
+                playsInline
+                preload="metadata"
+                loop={it.kind === 'live'}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[78vh] max-w-full rounded-2xl bg-black"
+              />
+            ) : (
+              <img
+                src={it.url}
+                alt={`成长照片 ${idx + 1}`}
+                draggable={false}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[80vh] max-w-full rounded-2xl object-contain"
+              />
+            )}
+          </div>
+        ))}
+      </div>
 
       {/* 底部指示圆点（多图时显示） */}
       {total > 1 && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="safe-bottom absolute bottom-5 left-0 right-0 flex items-center justify-center gap-1.5 px-4"
-        >
+        <div className="safe-bottom absolute bottom-5 left-0 right-0 z-20 flex items-center justify-center gap-1.5 px-4">
           {items.map((it, idx) => (
             <button
               key={it.id}
               type="button"
-              onClick={() => setIndex(idx)}
+              onClick={() => scrollToIndex(idx)}
               className={`h-1.5 rounded-full transition-all ${
                 idx === index ? 'w-5 bg-white' : 'w-1.5 bg-white/40'
               }`}

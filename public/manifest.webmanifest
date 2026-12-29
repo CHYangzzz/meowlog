@@ -1,0 +1,19 @@
+{
+  "name": "喵记 MeowLog - 小猫日常记录",
+  "short_name": "喵记",
+  "description": "可随时定制功能的小猫饮水、饮食、驱虫与健康记录应用",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF8F5",
+  "theme_color": "#FAF8F5",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

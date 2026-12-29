@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF9A5A"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="118" fill="url(#bg)"/>
+  <!-- Cat Ears -->
+  <path d="M128 240 L152 112 L228 182 Z" fill="#FFF7ED" stroke="#FFF7ED" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M384 240 L360 112 L284 182 Z" fill="#FFF7ED" stroke="#FFF7ED" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M150 206 L163 142 L206 184 Z" fill="#FDBA74"/>
+  <path d="M362 206 L349 142 L306 184 Z" fill="#FDBA74"/>
+  <!-- Cat Face -->
+  <ellipse cx="256" cy="282" rx="146" ry="124" fill="#FFF7ED"/>
+  <!-- Eyes -->
+  <circle cx="202" cy="268" r="17" fill="#292524"/>
+  <circle cx="310" cy="268" r="17" fill="#292524"/>
+  <circle cx="208" cy="262" r="5" fill="#FFFFFF"/>
+  <circle cx="316" cy="262" r="5" fill="#FFFFFF"/>
+  <!-- Nose & Mouth -->
+  <path d="M244 298 Q256 290 268 298 L256 312 Z" fill="#FB923C"/>
+  <path d="M256 312 Q242 332 224 322 M256 312 Q270 332 288 322" fill="none" stroke="#57534E" stroke-width="9" stroke-linecap="round"/>
+  <!-- Cheeks -->
+  <ellipse cx="164" cy="306" rx="20" ry="12" fill="#FDBA74" opacity="0.65"/>
+  <ellipse cx="348" cy="306" rx="20" ry="12" fill="#FDBA74" opacity="0.65"/>
+</svg>

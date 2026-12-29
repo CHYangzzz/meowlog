@@ -21,7 +21,7 @@ import {
 } from './types';
 import { createInitialState } from './lib/defaults';
 import { APP_VERSION, CHANGELOG, hasUnseenUpdate } from './lib/changelog';
-import { getCatAgeLabel, getGenderLabel } from './lib/helpers';
+import { getCatAgeLabel } from './lib/helpers';
 import {
   consumeFamilyInviteFromUrl,
   loadMemberName,
@@ -522,13 +522,17 @@ export function App() {
           <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-500 px-1 flex-wrap">
             {activeCat.gender && (
               <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                className={`inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold leading-none ${
                   activeCat.gender === 'boy'
                     ? 'bg-sky-100/90 text-sky-700'
                     : 'bg-pink-100/90 text-pink-600'
                 }`}
               >
-                {getGenderLabel(activeCat.gender, activeCat.neutered)}
+                <span>{activeCat.gender === 'boy' ? '♂' : '♀'}</span>
+                <span>
+                  {activeCat.gender === 'boy' ? '弟弟' : '妹妹'}
+                  {activeCat.neutered ? ' · 已绝育' : ''}
+                </span>
               </span>
             )}
             <span>{activeCat.breed || '可爱小猫'}</span>

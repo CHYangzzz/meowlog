@@ -113,35 +113,37 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
               <button
                 type="button"
                 onClick={() => setGender('boy')}
-                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-2xl border px-2 py-2 text-xs font-semibold transition active:scale-95 ${
                   gender === 'boy'
                     ? 'border-sky-300 bg-sky-50 text-sky-700 ring-1 ring-sky-300'
                     : 'border-stone-200 bg-stone-50 text-stone-600'
                 }`}
               >
-                ♂ 弟弟（公猫）
+                <span className="leading-none">♂</span>
+                <span>弟弟(公)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setGender('girl')}
-                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-2xl border px-2 py-2 text-xs font-semibold transition active:scale-95 ${
                   gender === 'girl'
                     ? 'border-pink-300 bg-pink-50 text-pink-600 ring-1 ring-pink-300'
                     : 'border-stone-200 bg-stone-50 text-stone-600'
                 }`}
               >
-                ♀ 妹妹（母猫）
+                <span className="leading-none">♀</span>
+                <span>妹妹(母)</span>
               </button>
               <button
                 type="button"
                 onClick={() => setNeutered((v) => !v)}
-                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                className={`inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-2xl border px-2 py-2 text-xs font-semibold transition active:scale-95 ${
                   neutered
                     ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                     : 'border-stone-200 bg-stone-50 text-stone-500'
                 }`}
               >
-                {neutered ? '✓ 已绝育' : '未绝育'}
+                <span>{neutered ? '✓ 已绝育' : '未绝育'}</span>
               </button>
             </div>
           </div>

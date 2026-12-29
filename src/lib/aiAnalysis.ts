@@ -1,5 +1,6 @@
-import { AiConfig, CatProfile, CatRecord, RecordTypeDefinition } from '../types';
+import { AiConfig, CatProfile, CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
 import { computeReminders, getCatAgeLabel, isSameDay } from './helpers';
+import { computeDayHydration, getEffectiveWaterGoal } from './hydration';
 
 const AI_CONFIG_KEY = 'meowlog_ai_config_v1';
 
@@ -93,7 +94,8 @@ export function runLocalTrendAnalysis(
   cat: CatProfile,
   records: CatRecord[],
   recordTypes: RecordTypeDefinition[],
-  days: number
+  days: number,
+  foodCatalog: FoodProduct[] = []
 ): TrendAnalysisResult {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
@@ -107,18 +109,26 @@ export function runLocalTrendAnalysis(
   const recommendations: string[] = [];
   let score = 92;
 
-  // 1. 饮水分析
-  const waterSeries = sumDailyValues(records, 'water', 'amount', days);
+  // 1. 总饮水分析（主动喝水 + 食物含水，目标按体重 50ml/kg 自动算）
+  const waterSeries: number[] = [];
+  const todayRef = new Date();
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(todayRef.getDate() - i);
+    waterSeries.push(computeDayHydration(records, d, foodCatalog).totalMl);
+  }
   const waterActiveDays = waterSeries.filter((v) => v > 0);
-  const waterGoal = cat.dailyWaterGoalMl || 180;
+  const { goalMl: waterGoal, isAuto: autoGoal, weightKg } = getEffectiveWaterGoal(cat, records);
   if (waterActiveDays.length === 0) {
     blocks.push({
       emoji: '💧',
       title: '饮水数据较少',
       level: 'info',
-      detail: `近 ${days} 天暂无饮水打卡。建议每天顺手点一下首页 +30ml / +50ml，积累 3 天以上就能精准分析饮水趋势。`,
+      detail: `近 ${days} 天暂无饮水或喂食含水记录（目标 ${waterGoal}ml/天${
+        autoGoal && weightKg ? `，按 ${weightKg}kg×50ml 计算` : ''
+      }）。建议顺手打卡，积累 3 天以上就能精准分析趋势。`,
     });
-    recommendations.push('每天记录饮水次数与毫升数，观察流动水/骗水罐头哪种方式最有效');
+    recommendations.push('每天记录饮水与喂食克数，系统会自动把罐头/猫粮含水量算进每日总补水');
     score -= 4;
   } else {
     const avgWater = Math.round(
@@ -139,19 +149,21 @@ export function runLocalTrendAnalysis(
     if (pctOfGoal >= 85) {
       blocks.push({
         emoji: '💧',
-        title: `饮水表现优秀（日均 ${avgWater}ml）`,
+        title: `总饮水表现优秀（日均 ${avgWater}ml / 目标 ${waterGoal}ml）`,
         level: 'good',
-        detail: `已记录 ${waterActiveDays.length} 天，达标 ${goalDays} 天（占目标 ${pctOfGoal}%${trendText}）。保持当前补水节奏即可。`,
+        detail: `已含主动喝水与食物含水；统计 ${waterActiveDays.length} 天中达标 ${goalDays} 天（占目标 ${pctOfGoal}%${trendText}）。`,
       });
     } else {
       blocks.push({
         emoji: '💧',
-        title: `饮水略偏低（日均 ${avgWater}ml / 目标 ${waterGoal}ml）`,
+        title: `总饮水略偏低（日均 ${avgWater}ml / 目标 ${waterGoal}ml）`,
         level: 'warn',
-        detail: `当前约为目标的 ${pctOfGoal}%${trendText}。猫咪天生不爱主动喝水，长期缺水容易引发泌尿问题。`,
+        detail: `含食物水分后约为目标的 ${pctOfGoal}%${trendText}${
+          autoGoal && weightKg ? `（按体重 ${weightKg}kg × 50ml/kg 核算）` : ''
+        }。猫咪长期缺水容易引发泌尿问题。`,
       });
       recommendations.push(
-        `可在主食罐里加 15–30ml 温水骗水，或多放一个宽口陶瓷水碗远离猫砂盆`
+        `可提高高含水主食罐比例，或在罐头里加 15–30ml 温水骗水`
       );
       score -= 8;
     }

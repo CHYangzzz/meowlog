@@ -1,4 +1,5 @@
-import { CatProfile, CatRecord, RecordTypeDefinition, ReminderItem } from '../types';
+import { CatProfile, CatRecord, FoodProduct, RecordTypeDefinition, ReminderItem } from '../types';
+import { computeFoodWaterMl, getEffectiveWaterGoal } from './hydration';
 
 export function isSameDay(a: Date, b: Date): boolean {
   return (
@@ -86,7 +87,8 @@ export function computeReminders(
 /** 将一条记录的 payload 格式化成易读摘要 */
 export function formatRecordSummary(
   record: CatRecord,
-  type?: RecordTypeDefinition
+  type?: RecordTypeDefinition,
+  foodCatalog: FoodProduct[] = []
 ): string[] {
   if (!type) return [];
   const tags: string[] = [];
@@ -103,15 +105,22 @@ export function formatRecordSummary(
       tags.push(String(val));
     }
   }
+  if (record.typeId === 'food') {
+    const foodWater = computeFoodWaterMl(record, foodCatalog);
+    if (foodWater > 0) {
+      tags.push(`💧含水+${foodWater}ml`);
+    }
+  }
   return tags;
 }
 
-/** 生成给宠物医生看的 14 天健康摘要 */
+/** 生成给宠物医生看的 N 天健康摘要 */
 export function generateVetReport(
   cat: CatProfile,
   catRecords: CatRecord[],
   recordTypes: RecordTypeDefinition[],
-  days = 14
+  days = 14,
+  foodCatalog: FoodProduct[] = []
 ): string {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
@@ -120,9 +129,13 @@ export function generateVetReport(
     .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
   const waterRecs = recent.filter((r) => r.typeId === 'water');
-  const totalWater = waterRecs.reduce((sum, r) => sum + (Number(r.payload.amount) || 0), 0);
-  const waterDays = new Set(waterRecs.map((r) => new Date(r.timestamp).toDateString())).size || 1;
-  const avgWater = Math.round(totalWater / waterDays);
+  const foodRecs = recent.filter((r) => r.typeId === 'food');
+  const totalDirectWater = waterRecs.reduce((sum, r) => sum + (Number(r.payload.amount) || 0), 0);
+  const totalFoodWater = foodRecs.reduce((sum, r) => sum + computeFoodWaterMl(r, foodCatalog), 0);
+  const activeHydrationDays =
+    new Set([...waterRecs, ...foodRecs].map((r) => new Date(r.timestamp).toDateString())).size || 1;
+  const avgTotalWater = Math.round((totalDirectWater + totalFoodWater) / activeHydrationDays);
+  const { goalMl, isAuto } = getEffectiveWaterGoal(cat, catRecords);
 
   const weights = catRecords
     .filter((r) => r.typeId === 'weight')
@@ -145,7 +158,7 @@ export function generateVetReport(
   const lines = [
     `【${cat.name} · 近 ${days} 天健康档案】`,
     `性别：${getGenderLabel(cat.gender, cat.neutered) || '未填写'} | 品种：${cat.breed || '未填写'} | 年龄：${getCatAgeLabel(cat.birthday) || '未填写'} | 最近体重：${latestWeight ? `${latestWeight}kg` : '暂无'}`,
-    `日均饮水：约 ${avgWater}ml（目标 ${cat.dailyWaterGoalMl}ml，近 ${days} 天记录 ${waterRecs.length} 次）`,
+    `日均总饮水：约 ${avgTotalWater}ml（目标 ${goalMl}ml${isAuto ? '，按50ml/kg自动计算' : ''}；含主动喝水与食物含水）`,
     `最近驱虫：${
       lastDeworm
         ? `${new Date(lastDeworm.timestamp).toLocaleDateString('zh-CN')}（${lastDeworm.payload.scope ?? ''} ${lastDeworm.payload.medicine ?? ''}）`

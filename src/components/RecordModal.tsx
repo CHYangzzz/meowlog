@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Mic, MicOff, Star, Trash2, X } from 'lucide-react';
-import { CatRecord, RecordTypeDefinition } from '../types';
+import { Camera, Droplets, Mic, MicOff, Plus, Star, Trash2, X } from 'lucide-react';
+import { CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import { compressImageFile } from '../lib/helpers';
+import { getDefaultMoistureForType } from '../lib/hydration';
 import { useVoiceInput } from '../lib/voice';
 
 interface RecordModalProps {
   open: boolean;
   type: RecordTypeDefinition | null;
   editingRecord?: CatRecord | null;
+  foodCatalog?: FoodProduct[];
+  onOpenAddFood?: () => void;
   onClose: () => void;
   onSave: (data: {
     typeId: string;
@@ -30,10 +33,14 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   open,
   type,
   editingRecord,
+  foodCatalog = [],
+  onOpenAddFood,
   onClose,
   onSave,
 }) => {
   const [payload, setPayload] = useState<Record<string, string | number | boolean>>({});
+  const [moistureInput, setMoistureInput] = useState<string>('10');
+  const [selectedFoodId, setSelectedFoodId] = useState<string>('');
   const [note, setNote] = useState('');
   const [timeInput, setTimeInput] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
@@ -52,6 +59,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
     if (!open || !type) return;
     if (editingRecord) {
       setPayload({ ...editingRecord.payload });
+      setSelectedFoodId(String(editingRecord.payload.foodId || ''));
+      const existingMoisture = editingRecord.payload.moisturePct;
+      setMoistureInput(
+        existingMoisture !== undefined && existingMoisture !== ''
+          ? String(existingMoisture)
+          : String(getDefaultMoistureForType(String(editingRecord.payload.foodType || '主粮')))
+      );
       setNote(editingRecord.note ?? '');
       setTimeInput(toLocalDatetimeInput(editingRecord.timestamp));
       setPhotoDataUrl(editingRecord.photoDataUrl);
@@ -65,6 +79,8 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         else defaults[f.key] = '';
       }
       setPayload(defaults);
+      setSelectedFoodId('');
+      setMoistureInput(String(getDefaultMoistureForType(String(defaults.foodType || '主粮'))));
       setNote('');
       setTimeInput(toLocalDatetimeInput(new Date().toISOString()));
       setPhotoDataUrl(undefined);
@@ -106,6 +122,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         cleaned[f.key] = String(raw).trim();
       }
     }
+    if (type.id === 'food') {
+      const mPct = Math.max(0, Math.min(99, Number(moistureInput) || 0));
+      const grams = Number(cleaned.amount) || 0;
+      cleaned.moisturePct = mPct;
+      cleaned.waterMl = Math.round((grams * mPct) / 100);
+      if (selectedFoodId) cleaned.foodId = selectedFoodId;
+    }
     const iso = timeInput ? new Date(timeInput).toISOString() : new Date().toISOString();
     onSave({
       typeId: type.id,
@@ -145,6 +168,58 @@ export const RecordModal: React.FC<RecordModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {/* 饮食专属：一键选择食品库中的罐头/猫粮/冻干，自动带出含水量 */}
+          {type.id === 'food' && (
+            <div className="rounded-2xl bg-orange-50/70 border border-orange-100 p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-stone-700">🥫 从食品库一键选择</span>
+                {onOpenAddFood && (
+                  <button
+                    type="button"
+                    onClick={onOpenAddFood}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-white active:scale-95"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>拍照录入新食品</span>
+                  </button>
+                )}
+              </div>
+              {foodCatalog.length === 0 ? (
+                <p className="text-[11px] text-stone-500">
+                  点击右上角「拍照录入新食品」，拍下罐头/猫粮成分表后下次喂食就能一键带出含水量！
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {foodCatalog.map((food) => {
+                    const active = selectedFoodId === food.id;
+                    return (
+                      <button
+                        key={food.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedFoodId(food.id);
+                          setPayload((prev) => ({
+                            ...prev,
+                            foodType: food.category,
+                            brand: food.name,
+                          }));
+                          setMoistureInput(String(food.moisturePct));
+                        }}
+                        className={`rounded-xl px-2.5 py-1 text-xs font-medium transition active:scale-95 ${
+                          active
+                            ? 'bg-orange-500 text-white shadow-xs'
+                            : 'bg-white text-stone-700 border border-orange-200/80'
+                        }`}
+                      >
+                        {food.name} · {food.moisturePct}%水
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {type.fields.map((field) => (
             <div key={field.key}>
               <label className="mb-1.5 block text-xs font-semibold text-stone-600">
@@ -190,7 +265,12 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                       <button
                         key={opt}
                         type="button"
-                        onClick={() => setPayload({ ...payload, [field.key]: opt })}
+                        onClick={() => {
+                          setPayload({ ...payload, [field.key]: opt });
+                          if (type.id === 'food' && field.key === 'foodType' && !selectedFoodId) {
+                            setMoistureInput(String(getDefaultMoistureForType(opt)));
+                          }
+                        }}
                         className={`rounded-2xl px-3 py-1.5 text-xs font-medium transition active:scale-95 ${
                           active
                             ? `${theme.bg} text-white shadow-xs`
@@ -248,6 +328,36 @@ export const RecordModal: React.FC<RecordModalProps> = ({
               )}
             </div>
           ))}
+
+          {/* 饮食专属：自动含水量折算预览 */}
+          {type.id === 'food' && (
+            <div className="rounded-2xl border border-sky-100 bg-sky-50/70 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-sky-800">
+                  <Droplets className="h-3.5 w-3.5 text-sky-500" />
+                  <span>食物含水量自动计入饮水</span>
+                </div>
+                <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-extrabold text-sky-600 border border-sky-100">
+                  +{Math.round(((Number(payload.amount) || 0) * (Number(moistureInput) || 0)) / 100)} ml
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-stone-500 shrink-0">含水量(%)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={99}
+                  value={moistureInput}
+                  onChange={(e) => setMoistureInput(e.target.value)}
+                  className="w-20 rounded-xl border border-sky-200 bg-white px-2.5 py-1 text-xs font-bold text-sky-900 outline-none focus:border-sky-400"
+                />
+                <span className="text-[11px] text-stone-400 truncate">
+                  {Number(payload.amount) || 0}g × {Number(moistureInput) || 0}%
+                </span>
+              </div>
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-stone-600">记录时间</label>

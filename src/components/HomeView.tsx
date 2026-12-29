@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { BellRing, Check, Mic, MicOff, Pencil, Plus, Sparkles, ArrowRight } from 'lucide-react';
-import { CatProfile, CatRecord, RecordTypeDefinition } from '../types';
+import { CatProfile, CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import {
   computeReminders,
@@ -16,6 +16,7 @@ interface HomeViewProps {
   cat: CatProfile;
   records: CatRecord[];
   recordTypes: RecordTypeDefinition[];
+  foodCatalog: FoodProduct[];
   enabledPlugins: string[];
   onOpenRecordModal: (type: RecordTypeDefinition) => void;
   onEditType: (type: RecordTypeDefinition) => void;
@@ -29,6 +30,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   cat,
   records,
   recordTypes,
+  foodCatalog,
   enabledPlugins,
   onOpenRecordModal,
   onEditType,
@@ -187,6 +189,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             cat,
             records,
             recordTypes,
+            foodCatalog,
             onQuickAdd: (typeId, payload) => {
               onQuickAdd(typeId, payload);
               showToast(`已记录 +${payload.amount ?? ''}ml`);
@@ -372,7 +375,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {todayRecords.slice(0, 6).map((rec) => {
               const type = typeMap.get(rec.typeId);
               const theme = COLOR_STYLES[type?.color ?? 'orange'];
-              const tags = formatRecordSummary(rec, type);
+              const tags = formatRecordSummary(rec, type, foodCatalog);
               return (
                 <div
                   key={rec.id}

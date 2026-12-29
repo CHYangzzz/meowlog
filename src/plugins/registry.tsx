@@ -1,11 +1,12 @@
 import React from 'react';
-import { CatProfile, CatRecord, RecordTypeDefinition } from '../types';
-import { isSameDay } from '../lib/helpers';
+import { CatProfile, CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
+import { computeDayHydration, getEffectiveWaterGoal } from '../lib/hydration';
 
 export interface PluginContext {
   cat: CatProfile;
   records: CatRecord[];
   recordTypes: RecordTypeDefinition[];
+  foodCatalog?: FoodProduct[];
   onQuickAdd: (typeId: string, payload: Record<string, string | number | boolean>) => void;
 }
 
@@ -18,41 +19,51 @@ export interface CustomWidgetPlugin {
 }
 
 /**
- * 插件 1：今日饮水目标进度卡片（支持一键补水）
+ * 插件 1：今日饮水目标进度卡片（自动按体重 50ml/kg 算目标 + 自动计入食物含水量）
  */
 const WaterGoalPlugin: CustomWidgetPlugin = {
   id: 'water-goal-ring',
   name: '饮水达标助手',
-  description: '在首页实时追踪今日喝水量与达标百分比，支持一键补水',
+  description: '按体重 50ml/kg 计算目标，自动汇总主动喝水与罐头/猫粮含水量',
   placement: 'home',
-  render: ({ cat, records, onQuickAdd }) => {
+  render: ({ cat, records, foodCatalog = [], onQuickAdd }) => {
     const today = new Date();
-    const todayWater = records
-      .filter((r) => r.typeId === 'water' && isSameDay(new Date(r.timestamp), today))
-      .reduce((sum, r) => sum + (Number(r.payload.amount) || 0), 0);
-    const goal = Math.max(50, cat.dailyWaterGoalMl || 180);
-    const pct = Math.min(100, Math.round((todayWater / goal) * 100));
-    const remaining = Math.max(0, goal - todayWater);
+    const { directWaterMl, foodWaterMl, totalMl } = computeDayHydration(
+      records,
+      today,
+      foodCatalog
+    );
+    const { goalMl, isAuto, weightKg } = getEffectiveWaterGoal(cat, records);
+    const pct = Math.min(100, Math.round((totalMl / goalMl) * 100));
+    const remaining = Math.max(0, goalMl - totalMl);
 
     return (
       <div className="rounded-3xl bg-gradient-to-br from-sky-50 to-cyan-50/70 border border-sky-100 p-4 shadow-xs">
         <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-1.5 text-xs font-medium text-sky-700">
-              <span>💧 今日饮水进度</span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap text-xs font-medium text-sky-700">
+              <span>💧 今日总饮水</span>
               <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] text-sky-600">
                 {pct}%
               </span>
+              {isAuto && weightKg && (
+                <span className="rounded-full bg-sky-100/80 px-2 py-0.5 text-[10px] text-sky-700">
+                  {weightKg}kg×50
+                </span>
+              )}
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <span className="text-2xl font-bold text-stone-900">{todayWater}</span>
-              <span className="text-xs text-stone-500">/ {goal} ml</span>
+              <span className="text-2xl font-bold text-stone-900">{totalMl}</span>
+              <span className="text-xs text-stone-500">/ {goalMl} ml</span>
             </div>
-            <p className="mt-0.5 text-xs text-stone-500">
-              {remaining === 0 ? '今天喝水已达标，真棒！' : `距离目标还差 ${remaining} ml`}
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              主动喝水 {directWaterMl}ml · 食物含水 {foodWaterMl}ml
+            </p>
+            <p className="mt-0.5 text-[11px] text-sky-700/80">
+              {remaining === 0 ? '今天水分摄入已达标，真棒！' : `距离目标还差 ${remaining} ml`}
             </p>
           </div>
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => onQuickAdd('water', { amount: 30, method: '饮水机' })}

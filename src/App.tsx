@@ -15,6 +15,7 @@ import {
   AppState,
   CatProfile,
   CatRecord,
+  FoodProduct,
   GrowthMoment,
   RecordTypeDefinition,
   SyncConfig,
@@ -22,6 +23,7 @@ import {
 import { createInitialState } from './lib/defaults';
 import { APP_VERSION, CHANGELOG, hasUnseenUpdate } from './lib/changelog';
 import { getCatAgeLabel } from './lib/helpers';
+import { getLatestWeightKg } from './lib/hydration';
 import {
   consumeFamilyInviteFromUrl,
   loadMemberName,
@@ -41,6 +43,7 @@ import { CustomizeView } from './components/CustomizeView';
 import { RecordModal } from './components/RecordModal';
 import { CatProfileModal } from './components/CatProfileModal';
 import { CustomTypeModal } from './components/CustomTypeModal';
+import { FoodCatalogModal } from './components/FoodCatalogModal';
 import { ChangelogModal } from './components/ChangelogModal';
 import { GenderIcon } from './components/GenderIcon';
 
@@ -71,6 +74,9 @@ export function App() {
 
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [editingType, setEditingType] = useState<RecordTypeDefinition | null>(null);
+
+  const [foodModalOpen, setFoodModalOpen] = useState(false);
+  const [editingFood, setEditingFood] = useState<FoodProduct | null>(null);
 
   const [changelogOpen, setChangelogOpen] = useState<boolean>(() =>
     hasUnseenUpdate(loadSeenVersion())
@@ -198,10 +204,12 @@ export function App() {
     state.cats,
     state.recordTypes,
     state.moments,
+    state.foodCatalog,
     state.deletedRecordIds,
     state.deletedCatIds,
     state.deletedTypeIds,
     state.deletedMomentIds,
+    state.deletedFoodIds,
     state.syncConfig,
     runCloudSync,
   ]);
@@ -211,6 +219,8 @@ export function App() {
 
   const activeCatRecords = state.records.filter((r) => r.catId === activeCat?.id);
   const activeCatMoments = (state.moments ?? []).filter((m) => m.catId === activeCat?.id);
+  const foodCatalog = state.foodCatalog ?? [];
+  const latestWeightKg = getLatestWeightKg(activeCatRecords);
 
   const handleSaveRecord = (data: {
     typeId: string;
@@ -424,6 +434,32 @@ export function App() {
     }));
   };
 
+  const handleSaveFood = (food: FoodProduct) => {
+    localDirtyRef.current = true;
+    const stamped: FoodProduct = { ...food, updatedAt: new Date().toISOString() };
+    setState((prev) => {
+      const list = prev.foodCatalog ?? [];
+      const exists = list.some((f) => f.id === stamped.id);
+      return {
+        ...prev,
+        isSeed: false,
+        foodCatalog: exists
+          ? list.map((f) => (f.id === stamped.id ? stamped : f))
+          : [stamped, ...list],
+      };
+    });
+  };
+
+  const handleDeleteFood = (foodId: string) => {
+    localDirtyRef.current = true;
+    setState((prev) => ({
+      ...prev,
+      isSeed: false,
+      foodCatalog: (prev.foodCatalog ?? []).filter((f) => f.id !== foodId),
+      deletedFoodIds: [...(prev.deletedFoodIds ?? []), foodId].slice(-200),
+    }));
+  };
+
   const hasCloud = Boolean(state.syncConfig?.supabaseUrl);
 
   return (
@@ -557,6 +593,7 @@ export function App() {
               cat={activeCat}
               records={activeCatRecords}
               recordTypes={state.recordTypes}
+              foodCatalog={foodCatalog}
               enabledPlugins={state.enabledPlugins}
               onOpenRecordModal={(type) => {
                 setEditingRecord(null);
@@ -580,6 +617,7 @@ export function App() {
             <TimelineView
               records={activeCatRecords}
               recordTypes={state.recordTypes}
+              foodCatalog={foodCatalog}
               onEditRecord={(rec, type) => {
                 setEditingRecord(rec);
                 setRecordModalType(type);
@@ -603,6 +641,7 @@ export function App() {
               cat={activeCat}
               records={activeCatRecords}
               recordTypes={state.recordTypes}
+              foodCatalog={foodCatalog}
               enabledPlugins={state.enabledPlugins}
               onQuickAdd={handleQuickAdd}
             />
@@ -616,6 +655,14 @@ export function App() {
               onChangeMemberName={handleChangeMemberName}
               onRequestNotification={handleRequestNotification}
               onOpenChangelog={() => setChangelogOpen(true)}
+              onCreateFood={() => {
+                setEditingFood(null);
+                setFoodModalOpen(true);
+              }}
+              onEditFood={(food) => {
+                setEditingFood(food);
+                setFoodModalOpen(true);
+              }}
               onCreateType={() => {
                 setEditingType(null);
                 setTypeModalOpen(true);
@@ -669,6 +716,11 @@ export function App() {
           open={Boolean(recordModalType)}
           type={recordModalType}
           editingRecord={editingRecord}
+          foodCatalog={foodCatalog}
+          onOpenAddFood={() => {
+            setEditingFood(null);
+            setFoodModalOpen(true);
+          }}
           onClose={() => {
             setRecordModalType(null);
             setEditingRecord(null);
@@ -680,10 +732,24 @@ export function App() {
         <CatProfileModal
           open={catModalOpen}
           editingCat={editingCat}
+          latestWeightKg={latestWeightKg}
           canDelete={state.cats.length > 1}
           onClose={() => setCatModalOpen(false)}
           onSave={handleSaveCat}
           onDelete={handleDeleteCat}
+        />
+
+        {/* 食品库（拍照解析成分表与含水量） */}
+        <FoodCatalogModal
+          open={foodModalOpen}
+          editingFood={editingFood}
+          syncConfig={state.syncConfig}
+          onClose={() => {
+            setFoodModalOpen(false);
+            setEditingFood(null);
+          }}
+          onSave={handleSaveFood}
+          onDelete={handleDeleteFood}
         />
 
         {/* 自定义记录模块编辑器 */}

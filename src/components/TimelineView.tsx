@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Search, Trash2, X } from 'lucide-react';
-import { CatRecord, RecordTypeDefinition } from '../types';
+import { CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import { formatDateHeading, formatRecordSummary, formatTime } from '../lib/helpers';
 
 interface TimelineViewProps {
   records: CatRecord[];
   recordTypes: RecordTypeDefinition[];
+  foodCatalog: FoodProduct[];
   onEditRecord: (record: CatRecord, type: RecordTypeDefinition) => void;
   onDeleteRecord: (recordId: string) => void;
 }
@@ -14,6 +15,7 @@ interface TimelineViewProps {
 export const TimelineView: React.FC<TimelineViewProps> = ({
   records,
   recordTypes,
+  foodCatalog,
   onEditRecord,
   onDeleteRecord,
 }) => {
@@ -124,7 +126,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 {group.items.map((rec) => {
                   const type = typeMap.get(rec.typeId);
                   const theme = COLOR_STYLES[type?.color ?? 'orange'];
-                  const tags = formatRecordSummary(rec, type);
+                  const tags = formatRecordSummary(rec, type, foodCatalog);
                   return (
                     <div
                       key={rec.id}

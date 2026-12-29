@@ -42,6 +42,22 @@ export interface RecordTypeDefinition {
   updatedAt?: string;
 }
 
+export type FoodCategory = '主粮' | '主食罐' | '冻干' | '鲜肉/煮鸡胸' | '零食猫条';
+
+export interface FoodProduct {
+  id: string;
+  name: string;
+  brand?: string;
+  category: FoodCategory;
+  /** 含水量百分比 0-99，例如主食罐 78，干粮 10，冻干 5 */
+  moisturePct: number;
+  proteinPct?: number;
+  fatPct?: number;
+  ingredients?: string;
+  labelPhotoUrl?: string;
+  updatedAt?: string;
+}
+
 export interface CatProfile {
   id: string;
   name: string;
@@ -51,6 +67,8 @@ export interface CatProfile {
   breed?: string;
   birthday?: string; // YYYY-MM-DD
   dailyWaterGoalMl: number;
+  /** 是否按最近体重 × 50ml/kg 自动计算每日饮水目标（默认开启） */
+  autoWaterGoal?: boolean;
   notes?: string;
   updatedAt?: string;
 }
@@ -114,10 +132,12 @@ export interface AppState {
   recordTypes: RecordTypeDefinition[];
   records: CatRecord[];
   moments?: GrowthMoment[];
+  foodCatalog?: FoodProduct[];
   deletedRecordIds?: string[];
   deletedCatIds?: string[];
   deletedTypeIds?: string[];
   deletedMomentIds?: string[];
+  deletedFoodIds?: string[];
   enabledPlugins: string[];
   syncConfig?: SyncConfig;
 }

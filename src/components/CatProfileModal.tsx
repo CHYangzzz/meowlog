@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { CatProfile } from '../types';
+import { WATER_ML_PER_KG } from '../lib/hydration';
 import { GenderIcon } from './GenderIcon';
 
 const CAT_EMOJIS = ['🐱', '🐈', '🐈‍⬛', '🦁', '🐯', '🐾', '🧡', '🤍'];
@@ -8,6 +9,7 @@ const CAT_EMOJIS = ['🐱', '🐈', '🐈‍⬛', '🦁', '🐯', '🐾', '🧡'
 interface CatProfileModalProps {
   open: boolean;
   editingCat?: CatProfile | null;
+  latestWeightKg?: number | null;
   canDelete: boolean;
   onClose: () => void;
   onSave: (cat: CatProfile) => void;
@@ -17,6 +19,7 @@ interface CatProfileModalProps {
 export const CatProfileModal: React.FC<CatProfileModalProps> = ({
   open,
   editingCat,
+  latestWeightKg = null,
   canDelete,
   onClose,
   onSave,
@@ -28,6 +31,7 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
   const [neutered, setNeutered] = useState(false);
   const [breed, setBreed] = useState('');
   const [birthday, setBirthday] = useState('');
+  const [autoWaterGoal, setAutoWaterGoal] = useState(true);
   const [waterGoal, setWaterGoal] = useState('180');
   const [notes, setNotes] = useState('');
 
@@ -40,6 +44,7 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
       setNeutered(Boolean(editingCat.neutered));
       setBreed(editingCat.breed ?? '');
       setBirthday(editingCat.birthday ?? '');
+      setAutoWaterGoal(editingCat.autoWaterGoal !== false);
       setWaterGoal(String(editingCat.dailyWaterGoalMl || 180));
       setNotes(editingCat.notes ?? '');
     } else {
@@ -49,12 +54,18 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
       setNeutered(false);
       setBreed('');
       setBirthday('');
+      setAutoWaterGoal(true);
       setWaterGoal('180');
       setNotes('');
     }
   }, [open, editingCat]);
 
   if (!open) return null;
+
+  const autoComputedMl =
+    latestWeightKg && latestWeightKg > 0
+      ? Math.max(30, Math.round(latestWeightKg * WATER_ML_PER_KG))
+      : null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +78,8 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
       neutered,
       breed: breed.trim() || undefined,
       birthday: birthday || undefined,
-      dailyWaterGoalMl: Math.max(50, Number(waterGoal) || 180),
+      autoWaterGoal,
+      dailyWaterGoalMl: Math.max(30, Number(waterGoal) || autoComputedMl || 180),
       notes: notes.trim() || undefined,
     });
     onClose();
@@ -173,25 +185,57 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-600">生日</label>
-              <input
-                type="date"
-                value={birthday}
-                onChange={(e) => setBirthday(e.target.value)}
-                className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-orange-400 focus:bg-white"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-stone-600">每日饮水目标 (ml)</label>
-              <input
-                type="number"
-                value={waterGoal}
-                onChange={(e) => setWaterGoal(e.target.value)}
-                className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-orange-400 focus:bg-white"
-              />
-            </div>
+          {/* 生日单独整行，避免 iOS 原生日期选择器挤压相邻输入框 */}
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">生日</label>
+            <input
+              type="date"
+              value={birthday}
+              onChange={(e) => setBirthday(e.target.value)}
+              className="w-full min-w-0 appearance-none rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm text-stone-800 outline-none focus:border-orange-400 focus:bg-white"
+            />
+          </div>
+
+          {/* 每日饮水目标：按体重自动计算（50ml/kg）或手动设定 */}
+          <div className="rounded-2xl border border-sky-100 bg-sky-50/50 p-3 space-y-2">
+            <button
+              type="button"
+              onClick={() => setAutoWaterGoal((v) => !v)}
+              className="flex w-full items-center justify-between text-left"
+            >
+              <div>
+                <div className="text-xs font-bold text-stone-800">
+                  💧 按体重自动算饮水目标（{WATER_ML_PER_KG}ml/kg）
+                </div>
+                <div className="text-[11px] text-stone-500">
+                  {autoComputedMl
+                    ? `最近体重 ${latestWeightKg}kg × ${WATER_ML_PER_KG}ml = ${autoComputedMl}ml/天`
+                    : '记录体重后将自动按 50ml/kg 实时更新'}
+                </div>
+              </div>
+              <span
+                className={`ml-2 inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition ${
+                  autoWaterGoal ? 'bg-sky-500 justify-end' : 'bg-stone-300 justify-start'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+              </span>
+            </button>
+
+            {(!autoWaterGoal || !autoComputedMl) && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-stone-500">
+                  {autoWaterGoal ? '暂无体重时的备用目标 (ml/天)' : '手动设定目标 (ml/天)'}
+                </label>
+                <input
+                  type="number"
+                  min={30}
+                  value={waterGoal}
+                  onChange={(e) => setWaterGoal(e.target.value)}
+                  className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm outline-none focus:border-sky-400"
+                />
+              </div>
+            )}
           </div>
 
           <div>

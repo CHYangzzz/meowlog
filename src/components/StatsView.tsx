@@ -7,8 +7,9 @@ import {
   Settings,
   Sparkles,
 } from 'lucide-react';
-import { AiConfig, CatProfile, CatRecord, RecordTypeDefinition } from '../types';
+import { AiConfig, CatProfile, CatRecord, FoodProduct, RecordTypeDefinition } from '../types';
 import { formatShortDate, generateVetReport, isSameDay } from '../lib/helpers';
+import { computeDayHydration, getEffectiveWaterGoal } from '../lib/hydration';
 import {
   loadAiConfig,
   runLlmTrendAnalysis,
@@ -22,6 +23,7 @@ interface StatsViewProps {
   cat: CatProfile;
   records: CatRecord[];
   recordTypes: RecordTypeDefinition[];
+  foodCatalog: FoodProduct[];
   enabledPlugins: string[];
   onQuickAdd: (typeId: string, payload: Record<string, string | number | boolean>) => void;
 }
@@ -115,6 +117,7 @@ export const StatsView: React.FC<StatsViewProps> = ({
   cat,
   records,
   recordTypes,
+  foodCatalog,
   enabledPlugins,
   onQuickAdd,
 }) => {
@@ -128,9 +131,14 @@ export const StatsView: React.FC<StatsViewProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  const { goalMl: effectiveWaterGoal, isAuto: autoWaterGoal, weightKg } = useMemo(
+    () => getEffectiveWaterGoal(cat, records),
+    [cat, records]
+  );
+
   const localAnalysis = useMemo(
-    () => runLocalTrendAnalysis(cat, records, recordTypes, rangeDays),
-    [cat, records, recordTypes, rangeDays]
+    () => runLocalTrendAnalysis(cat, records, recordTypes, rangeDays, foodCatalog),
+    [cat, records, recordTypes, rangeDays, foodCatalog]
   );
 
   const activeAnalysis = llmResult ?? localAnalysis;
@@ -153,7 +161,18 @@ export const StatsView: React.FC<StatsViewProps> = ({
     return list;
   };
 
-  const waterSeries = useMemo(() => buildDailySeries('water', 'amount'), [records, rangeDays]);
+  // 总饮水趋势 = 主动喝水 + 食物含水
+  const waterSeries = useMemo(() => {
+    const list: Array<{ label: string; value: number; isToday: boolean }> = [];
+    const today = new Date();
+    for (let i = rangeDays - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(today.getDate() - i);
+      const { totalMl } = computeDayHydration(records, d, foodCatalog);
+      list.push({ label: formatShortDate(d), value: totalMl, isToday: i === 0 });
+    }
+    return list;
+  }, [records, rangeDays, foodCatalog]);
   const foodSeries = useMemo(() => buildDailySeries('food', 'amount'), [records, rangeDays]);
 
   const weightPoints = useMemo(() => {
@@ -210,8 +229,8 @@ export const StatsView: React.FC<StatsViewProps> = ({
   }, [recordTypes, records, rangeDays]);
 
   const vetReportText = useMemo(
-    () => generateVetReport(cat, records, recordTypes, rangeDays),
-    [cat, records, recordTypes, rangeDays]
+    () => generateVetReport(cat, records, recordTypes, rangeDays, foodCatalog),
+    [cat, records, recordTypes, rangeDays, foodCatalog]
   );
 
   const handleCopyReport = async () => {
@@ -453,13 +472,13 @@ export const StatsView: React.FC<StatsViewProps> = ({
         </div>
       </div>
 
-      {/* 1. 饮水量趋势 */}
+      {/* 1. 总饮水量趋势（主动喝水 + 食物含水） */}
       <DailyBarChart
-        title={`💧 近 ${rangeDays} 天饮水量 (ml)`}
-        subtitle={`目标 ${cat.dailyWaterGoalMl}ml/天`}
+        title={`💧 近 ${rangeDays} 天总饮水 (ml · 含食物水分)`}
+        subtitle={`目标 ${effectiveWaterGoal}ml/天${autoWaterGoal && weightKg ? ` (${weightKg}kg×50)` : ''}`}
         unit="ml"
         data={waterSeries}
-        goal={cat.dailyWaterGoalMl}
+        goal={effectiveWaterGoal}
         barColorClass="bg-sky-300"
         reachedColorClass="bg-gradient-to-t from-sky-500 to-cyan-400"
       />

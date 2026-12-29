@@ -15,7 +15,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { AppState, RecordTypeDefinition, SyncConfig } from '../types';
+import { AppState, FoodProduct, RecordTypeDefinition, SyncConfig } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import { APP_VERSION } from '../lib/changelog';
 import {
@@ -33,6 +33,8 @@ interface CustomizeViewProps {
   onChangeMemberName: (name: string) => void;
   onRequestNotification: () => void;
   onOpenChangelog: () => void;
+  onCreateFood: () => void;
+  onEditFood: (food: FoodProduct) => void;
   onCreateType: () => void;
   onEditType: (type: RecordTypeDefinition) => void;
   onToggleTypeEnabled: (typeId: string) => void;
@@ -50,6 +52,8 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
   onChangeMemberName,
   onRequestNotification,
   onOpenChangelog,
+  onCreateFood,
+  onEditFood,
   onCreateType,
   onEditType,
   onToggleTypeEnabled,
@@ -349,6 +353,78 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 0.8 罐头 / 猫粮 / 冻干食品库（支持拍照识别成分表与含水量） */}
+      <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs">
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div>
+            <h3 className="text-sm font-bold text-stone-800">🥫 猫粮 / 罐头 / 冻干食品库</h3>
+            <p className="text-[11px] text-stone-400">
+              拍照解析包装含水量与成分，喂食时自动把食物含水计入每日饮水
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onCreateFood}
+            className="flex shrink-0 items-center gap-1 rounded-2xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>拍照录入</span>
+          </button>
+        </div>
+
+        {(state.foodCatalog ?? []).length === 0 ? (
+          <p className="rounded-2xl bg-stone-50 py-4 text-center text-xs text-stone-400">
+            还没有录入食品，点右上角「拍照录入」扫一下罐头或猫粮成分表吧 🥫
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {(state.foodCatalog ?? []).map((food) => (
+              <div
+                key={food.id}
+                className="flex items-center justify-between gap-2 rounded-2xl bg-stone-50 px-3 py-2.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {food.labelPhotoUrl ? (
+                    <img
+                      src={food.labelPhotoUrl}
+                      alt={food.name}
+                      className="h-10 w-10 shrink-0 rounded-xl object-cover border border-stone-200"
+                    />
+                  ) : (
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-lg">
+                      🥫
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-semibold text-stone-800 truncate">
+                        {food.name}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700">
+                        💧 {food.moisturePct}%
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-stone-400 truncate">
+                      {food.category}
+                      {food.proteinPct !== undefined ? ` · 蛋白 ${food.proteinPct}%` : ''}
+                      {food.fatPct !== undefined ? ` · 脂肪 ${food.fatPct}%` : ''}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onEditFood(food)}
+                  className="shrink-0 rounded-xl p-1.5 text-stone-500 hover:bg-white"
+                  title="编辑食品"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 1. 自定义记录项管理 */}

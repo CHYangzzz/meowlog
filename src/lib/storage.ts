@@ -188,6 +188,7 @@ export async function pushToSupabase(state: AppState, config: SyncConfig): Promi
     headers: {
       apikey: config.supabaseAnonKey,
       Authorization: `Bearer ${config.supabaseAnonKey}`,
+      'x-family-key': config.syncKey,
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates',
     },
@@ -209,6 +210,7 @@ export async function pullFromSupabase(config: SyncConfig): Promise<AppState | n
     headers: {
       apikey: config.supabaseAnonKey,
       Authorization: `Bearer ${config.supabaseAnonKey}`,
+      'x-family-key': config.syncKey,
     },
   });
   if (!res.ok) {

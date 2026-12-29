@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  Camera,
   Clock,
   Cloud,
   Home,
@@ -10,10 +11,17 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from 'lucide-react';
-import { AppState, CatProfile, CatRecord, RecordTypeDefinition, SyncConfig } from './types';
+import {
+  AppState,
+  CatProfile,
+  CatRecord,
+  GrowthMoment,
+  RecordTypeDefinition,
+  SyncConfig,
+} from './types';
 import { createInitialState } from './lib/defaults';
 import { APP_VERSION, CHANGELOG, hasUnseenUpdate } from './lib/changelog';
-import { getCatAgeLabel } from './lib/helpers';
+import { getCatAgeLabel, getGenderLabel } from './lib/helpers';
 import {
   consumeFamilyInviteFromUrl,
   loadMemberName,
@@ -26,6 +34,7 @@ import {
 } from './lib/storage';
 import { HomeView } from './components/HomeView';
 import { TimelineView } from './components/TimelineView';
+import { MomentsView } from './components/MomentsView';
 import { StatsView } from './components/StatsView';
 import { CustomizeView } from './components/CustomizeView';
 import { RecordModal } from './components/RecordModal';
@@ -33,7 +42,7 @@ import { CatProfileModal } from './components/CatProfileModal';
 import { CustomTypeModal } from './components/CustomTypeModal';
 import { ChangelogModal } from './components/ChangelogModal';
 
-type TabKey = 'home' | 'timeline' | 'stats' | 'customize';
+type TabKey = 'home' | 'timeline' | 'moments' | 'stats' | 'customize';
 
 function getNotificationPermission(): NotificationPermission | 'unsupported' {
   if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
@@ -186,9 +195,11 @@ export function App() {
     state.records,
     state.cats,
     state.recordTypes,
+    state.moments,
     state.deletedRecordIds,
     state.deletedCatIds,
     state.deletedTypeIds,
+    state.deletedMomentIds,
     state.syncConfig,
     runCloudSync,
   ]);
@@ -197,6 +208,7 @@ export function App() {
     state.cats.find((c) => c.id === state.activeCatId) ?? state.cats[0];
 
   const activeCatRecords = state.records.filter((r) => r.catId === activeCat?.id);
+  const activeCatMoments = (state.moments ?? []).filter((m) => m.catId === activeCat?.id);
 
   const handleSaveRecord = (data: {
     typeId: string;
@@ -369,6 +381,40 @@ export function App() {
     setState((prev) => ({ ...prev, syncConfig: config }));
   };
 
+  const handleAddMoment = (
+    draft: Omit<GrowthMoment, 'id' | 'catId' | 'createdAt' | 'createdBy'>
+  ) => {
+    localDirtyRef.current = true;
+    const nowIso = new Date().toISOString();
+    const next: GrowthMoment = {
+      ...draft,
+      id: `mom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      catId: activeCat.id,
+      createdBy: memberName.trim() || undefined,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    setState((prev) => ({
+      ...prev,
+      isSeed: false,
+      moments: [next, ...(prev.moments ?? [])].sort(
+        (a, b) =>
+          new Date(b.date).getTime() - new Date(a.date).getTime() ||
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      ),
+    }));
+  };
+
+  const handleDeleteMoment = (momentId: string) => {
+    localDirtyRef.current = true;
+    setState((prev) => ({
+      ...prev,
+      isSeed: false,
+      moments: (prev.moments ?? []).filter((m) => m.id !== momentId),
+      deletedMomentIds: [...(prev.deletedMomentIds ?? []), momentId].slice(-300),
+    }));
+  };
+
   const hasCloud = Boolean(state.syncConfig?.supabaseUrl);
 
   return (
@@ -473,7 +519,18 @@ export function App() {
             </button>
           </div>
 
-          <div className="mt-1.5 flex items-center gap-2 text-[11px] text-stone-500 px-1">
+          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-500 px-1 flex-wrap">
+            {activeCat.gender && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  activeCat.gender === 'boy'
+                    ? 'bg-sky-100/90 text-sky-700'
+                    : 'bg-pink-100/90 text-pink-600'
+                }`}
+              >
+                {getGenderLabel(activeCat.gender, activeCat.neutered)}
+              </span>
+            )}
             <span>{activeCat.breed || '可爱小猫'}</span>
             {activeCat.birthday && <span>· {getCatAgeLabel(activeCat.birthday)}</span>}
             {activeCat.notes && <span className="truncate">· {activeCat.notes}</span>}
@@ -518,6 +575,16 @@ export function App() {
             />
           )}
 
+          {activeTab === 'moments' && (
+            <MomentsView
+              cat={activeCat}
+              moments={activeCatMoments}
+              syncConfig={state.syncConfig}
+              onAddMoment={handleAddMoment}
+              onDeleteMoment={handleDeleteMoment}
+            />
+          )}
+
           {activeTab === 'stats' && (
             <StatsView
               cat={activeCat}
@@ -555,12 +622,13 @@ export function App() {
         </main>
 
         {/* iOS 风格毛玻璃底部 Tab 栏 */}
-        <nav className="safe-bottom absolute bottom-0 left-0 right-0 z-30 border-t border-stone-200/80 bg-white/90 backdrop-blur-xl px-4 pt-2">
-          <div className="grid grid-cols-4 gap-1">
+        <nav className="safe-bottom absolute bottom-0 left-0 right-0 z-30 border-t border-stone-200/80 bg-white/90 backdrop-blur-xl px-2 pt-2">
+          <div className="grid grid-cols-5 gap-1">
             {(
               [
                 { key: 'home', label: '首页', icon: Home },
                 { key: 'timeline', label: '记录', icon: Clock },
+                { key: 'moments', label: '成长', icon: Camera },
                 { key: 'stats', label: '统计', icon: BarChart3 },
                 { key: 'customize', label: '定制', icon: SlidersHorizontal },
               ] as const

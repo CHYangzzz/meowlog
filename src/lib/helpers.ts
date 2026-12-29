@@ -27,18 +27,27 @@ export function formatShortDate(d: Date): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-export function getCatAgeLabel(birthday?: string): string {
+export function getCatAgeLabel(birthday?: string, refDate?: Date): string {
   if (!birthday) return '';
   const birth = new Date(birthday);
   if (Number.isNaN(birth.getTime())) return '';
-  const now = new Date();
+  const now = refDate ?? new Date();
+  const diffDays = Math.floor((now.getTime() - birth.getTime()) / 86400000);
+  if (diffDays < 0) return '';
+  if (diffDays < 30) return `${Math.max(1, diffDays)}天大`;
   const months =
     (now.getFullYear() - birth.getFullYear()) * 12 + (now.getMonth() - birth.getMonth());
-  if (months < 1) return '不到1个月';
+  if (months < 1) return `${diffDays}天大`;
   if (months < 12) return `${months}个月`;
   const years = Math.floor(months / 12);
   const rem = months % 12;
   return rem ? `${years}岁${rem}个月` : `${years}岁`;
+}
+
+export function getGenderLabel(gender?: 'boy' | 'girl', neutered?: boolean): string {
+  if (!gender) return neutered ? '已绝育' : '';
+  const base = gender === 'boy' ? '♂ 弟弟' : '♀ 妹妹';
+  return neutered ? `${base} · 已绝育` : base;
 }
 
 /** 计算动态周期提醒（基于最近一次完成记录的时间自动顺延） */
@@ -135,7 +144,7 @@ export function generateVetReport(
 
   const lines = [
     `【${cat.name} · 近 ${days} 天健康档案】`,
-    `品种：${cat.breed || '未填写'} | 年龄：${getCatAgeLabel(cat.birthday) || '未填写'} | 最近体重：${latestWeight ? `${latestWeight}kg` : '暂无'}`,
+    `性别：${getGenderLabel(cat.gender, cat.neutered) || '未填写'} | 品种：${cat.breed || '未填写'} | 年龄：${getCatAgeLabel(cat.birthday) || '未填写'} | 最近体重：${latestWeight ? `${latestWeight}kg` : '暂无'}`,
     `日均饮水：约 ${avgWater}ml（目标 ${cat.dailyWaterGoalMl}ml，近 ${days} 天记录 ${waterRecs.length} 次）`,
     `最近驱虫：${
       lastDeworm

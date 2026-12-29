@@ -23,6 +23,8 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [emoji, setEmoji] = useState('🐱');
+  const [gender, setGender] = useState<'boy' | 'girl' | undefined>(undefined);
+  const [neutered, setNeutered] = useState(false);
   const [breed, setBreed] = useState('');
   const [birthday, setBirthday] = useState('');
   const [waterGoal, setWaterGoal] = useState('180');
@@ -33,6 +35,8 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
     if (editingCat) {
       setName(editingCat.name);
       setEmoji(editingCat.emoji);
+      setGender(editingCat.gender);
+      setNeutered(Boolean(editingCat.neutered));
       setBreed(editingCat.breed ?? '');
       setBirthday(editingCat.birthday ?? '');
       setWaterGoal(String(editingCat.dailyWaterGoalMl || 180));
@@ -40,6 +44,8 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
     } else {
       setName('');
       setEmoji('🐱');
+      setGender(undefined);
+      setNeutered(false);
       setBreed('');
       setBirthday('');
       setWaterGoal('180');
@@ -56,6 +62,8 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
       id: editingCat?.id ?? `cat-${Date.now()}`,
       name: name.trim(),
       emoji,
+      gender,
+      neutered,
       breed: breed.trim() || undefined,
       birthday: birthday || undefined,
       dailyWaterGoalMl: Math.max(50, Number(waterGoal) || 180),
@@ -96,6 +104,45 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
                   {item}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-stone-600">性别</label>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setGender('boy')}
+                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                  gender === 'boy'
+                    ? 'border-sky-300 bg-sky-50 text-sky-700 ring-1 ring-sky-300'
+                    : 'border-stone-200 bg-stone-50 text-stone-600'
+                }`}
+              >
+                ♂ 弟弟（公猫）
+              </button>
+              <button
+                type="button"
+                onClick={() => setGender('girl')}
+                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                  gender === 'girl'
+                    ? 'border-pink-300 bg-pink-50 text-pink-600 ring-1 ring-pink-300'
+                    : 'border-stone-200 bg-stone-50 text-stone-600'
+                }`}
+              >
+                ♀ 妹妹（母猫）
+              </button>
+              <button
+                type="button"
+                onClick={() => setNeutered((v) => !v)}
+                className={`rounded-2xl border py-2 text-xs font-semibold transition active:scale-95 ${
+                  neutered
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                    : 'border-stone-200 bg-stone-50 text-stone-500'
+                }`}
+              >
+                {neutered ? '✓ 已绝育' : '未绝育'}
+              </button>
             </div>
           </div>
 

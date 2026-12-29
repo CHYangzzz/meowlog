@@ -21,3 +21,21 @@ create policy "Allow access only with matching x-family-key header"
   with check (
     sync_key = coalesce(current_setting('request.headers', true)::json->>'x-family-key', '')
   );
+
+-- 成长相册云存储桶（用于高清照片、实况图视频与成长视频）
+insert into storage.buckets (id, name, public)
+values ('cat-moments', 'cat-moments', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Allow public read cat-moments" on storage.objects;
+drop policy if exists "Allow anon upload cat-moments" on storage.objects;
+
+create policy "Allow public read cat-moments"
+  on storage.objects for select
+  to anon, authenticated
+  using (bucket_id = 'cat-moments');
+
+create policy "Allow anon upload cat-moments"
+  on storage.objects for insert
+  to anon, authenticated
+  with check (bucket_id = 'cat-moments');

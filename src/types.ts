@@ -46,11 +46,43 @@ export interface CatProfile {
   id: string;
   name: string;
   emoji: string;
+  gender?: 'boy' | 'girl';
+  neutered?: boolean;
   breed?: string;
   birthday?: string; // YYYY-MM-DD
   dailyWaterGoalMl: number;
   notes?: string;
   updatedAt?: string;
+}
+
+export type MomentMediaKind = 'photo' | 'video' | 'live';
+
+export interface MomentMediaItem {
+  id: string;
+  kind: MomentMediaKind;
+  /** 照片 URL（或视频/实况封面图 DataURL/URL） */
+  url: string;
+  /** 视频或实况动态短片 URL */
+  videoUrl?: string;
+}
+
+export interface GrowthMoment {
+  id: string;
+  catId: string;
+  /** YYYY-MM-DD 或 ISO 字符串 */
+  date: string;
+  caption: string;
+  tags?: string[];
+  media: MomentMediaItem[];
+  createdBy?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AiConfig {
+  endpoint: string;
+  apiKey: string;
+  model: string;
 }
 
 export interface CatRecord {
@@ -81,9 +113,11 @@ export interface AppState {
   cats: CatProfile[];
   recordTypes: RecordTypeDefinition[];
   records: CatRecord[];
+  moments?: GrowthMoment[];
   deletedRecordIds?: string[];
   deletedCatIds?: string[];
   deletedTypeIds?: string[];
+  deletedMomentIds?: string[];
   enabledPlugins: string[];
   syncConfig?: SyncConfig;
 }

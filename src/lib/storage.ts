@@ -1,4 +1,4 @@
-import { AppState, CatProfile, CatRecord, RecordTypeDefinition, SyncConfig } from '../types';
+import { AppState, CatProfile, CatRecord, GrowthMoment, RecordTypeDefinition, SyncConfig } from '../types';
 import { createInitialState } from './defaults';
 
 const STORAGE_KEY = 'meowlog_state_v1';
@@ -65,9 +65,11 @@ export function loadState(): AppState {
       ...createInitialState(),
       ...parsed,
       isSeed: parsed.isSeed ?? false,
+      moments: parsed.moments ?? [],
       deletedRecordIds: parsed.deletedRecordIds ?? [],
       deletedCatIds: parsed.deletedCatIds ?? [],
       deletedTypeIds: parsed.deletedTypeIds ?? [],
+      deletedMomentIds: parsed.deletedMomentIds ?? [],
       enabledPlugins: parsed.enabledPlugins ?? ['water-goal-ring', 'food-leaderboard'],
       syncConfig: effectiveSync,
     };
@@ -148,6 +150,10 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     ...(local.deletedTypeIds ?? []),
     ...(remote.deletedTypeIds ?? []),
   ]);
+  const deletedMoments = new Set<string>([
+    ...(local.deletedMomentIds ?? []),
+    ...(remote.deletedMomentIds ?? []),
+  ]);
 
   const ts = (iso?: string) => (iso ? new Date(iso).getTime() : 0);
 
@@ -198,6 +204,23 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
   );
 
+  // 4. 合并成长相册动态（按 updatedAt/createdAt 取最新，排除已删除）
+  const momentMap = new Map<string, GrowthMoment>();
+  const upsertMoment = (m: GrowthMoment) => {
+    if (deletedMoments.has(m.id)) return;
+    const prev = momentMap.get(m.id);
+    if (!prev || ts(m.updatedAt ?? m.createdAt) >= ts(prev.updatedAt ?? prev.createdAt)) {
+      momentMap.set(m.id, m);
+    }
+  };
+  for (const m of remote.moments ?? []) upsertMoment(m);
+  for (const m of local.moments ?? []) upsertMoment(m);
+  const moments = Array.from(momentMap.values()).sort(
+    (a, b) =>
+      new Date(b.date).getTime() - new Date(a.date).getTime() ||
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
   const activeCatId = safeCats.some((c) => c.id === local.activeCatId)
     ? local.activeCatId
     : safeCats[0]?.id ?? local.activeCatId;
@@ -208,9 +231,11 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     cats: safeCats,
     recordTypes,
     records,
+    moments,
     deletedRecordIds: Array.from(deletedRecords).slice(-500),
     deletedCatIds: Array.from(deletedCats).slice(-100),
     deletedTypeIds: Array.from(deletedTypes).slice(-100),
+    deletedMomentIds: Array.from(deletedMoments).slice(-300),
   };
 }
 
@@ -256,9 +281,11 @@ export async function pullFromSupabase(config: SyncConfig): Promise<AppState | n
   return {
     ...rows[0].data,
     isSeed: false,
+    moments: rows[0].data.moments ?? [],
     deletedRecordIds: rows[0].data.deletedRecordIds ?? [],
     deletedCatIds: rows[0].data.deletedCatIds ?? [],
     deletedTypeIds: rows[0].data.deletedTypeIds ?? [],
+    deletedMomentIds: rows[0].data.deletedMomentIds ?? [],
     syncConfig: {
       ...config,
       lastSyncedAt: new Date().toISOString(),

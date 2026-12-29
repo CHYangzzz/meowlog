@@ -137,25 +137,47 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     setLiveDraftPhoto(null);
   };
 
-  const handlePhotoFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleMixedMediaFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     if (!files.length) return;
     setUploading(true);
-    setUploadMsg('正在压缩并上传照片...');
+    setUploadMsg(`正在处理 ${files.length} 个文件（照片/视频）...`);
+    const added: MomentMediaItem[] = [];
+    const errors: string[] = [];
     try {
-      const added: MomentMediaItem[] = [];
-      for (const file of files.slice(0, 6)) {
-        const res = await uploadGrowthPhoto(file, syncConfig);
-        added.push({
-          id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          kind: 'photo',
-          url: res.url,
-        });
+      for (const file of files.slice(0, 9)) {
+        const isVideo =
+          file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+        try {
+          if (isVideo) {
+            setUploadMsg(`正在上传视频「${file.name}」到云相册...`);
+            const res = await uploadGrowthVideo(file, syncConfig);
+            added.push({
+              id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'video',
+              url: res.thumbUrl || './apple-touch-icon.png',
+              videoUrl: res.videoUrl,
+            });
+          } else {
+            const res = await uploadGrowthPhoto(file, syncConfig);
+            added.push({
+              id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'photo',
+              url: res.url,
+            });
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : `${file.name} 上传失败`);
+        }
       }
-      setMedia((prev) => [...prev, ...added]);
-      setUploadMsg(null);
-    } catch (err) {
-      setUploadMsg(err instanceof Error ? err.message : '照片处理失败');
+      if (added.length) {
+        setMedia((prev) => [...prev, ...added]);
+      }
+      setUploadMsg(
+        errors.length
+          ? `${errors[0]}（请先在 Supabase SQL Editor 运行建桶 SQL 创建 cat-moments 云相册桶）`
+          : null
+      );
     } finally {
       setUploading(false);
       e.target.value = '';
@@ -430,40 +452,31 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                 <label className="block text-xs font-semibold text-stone-600">
                   照片 / 苹果实况图 / 视频
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-orange-300 bg-orange-50/60 py-2.5 text-[11px] font-semibold text-orange-700 active:scale-95">
-                    <Camera className="h-4 w-4" />
-                    <span>选照片/实况</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-orange-300 bg-orange-50/60 py-3 text-xs font-semibold text-orange-700 active:scale-95">
+                    <div className="flex items-center gap-1.5">
+                      <Camera className="h-4 w-4" />
+                      <Film className="h-4 w-4" />
+                    </div>
+                    <span>选照片 / 视频（可混选）</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*"
                       multiple
                       disabled={uploading}
-                      onChange={handlePhotoFiles}
+                      onChange={handleMixedMediaFiles}
                       className="hidden"
                     />
                   </label>
 
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 py-2.5 text-[11px] font-semibold text-amber-700 active:scale-95">
+                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 py-3 text-xs font-semibold text-amber-700 active:scale-95">
                     <Radio className="h-4 w-4" />
-                    <span>{liveDraftPhoto ? '选实况视频' : '实况LIVE模式'}</span>
+                    <span>{liveDraftPhoto ? '再选实况短视频' : '实况 LIVE 模式'}</span>
                     <input
                       type="file"
                       accept={liveDraftPhoto ? 'video/*' : 'image/*'}
                       disabled={uploading}
                       onChange={liveDraftPhoto ? handleVideoFile : handleLiveCoverFile}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-sky-300 bg-sky-50/60 py-2.5 text-[11px] font-semibold text-sky-700 active:scale-95">
-                    <Film className="h-4 w-4" />
-                    <span>上传视频</span>
-                    <input
-                      type="file"
-                      accept="video/*"
-                      disabled={uploading}
-                      onChange={handleVideoFile}
                       className="hidden"
                     />
                   </label>

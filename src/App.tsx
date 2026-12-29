@@ -179,10 +179,29 @@ export function App() {
     <div className="h-[100dvh] overflow-hidden bg-stone-100/80 sm:py-5 flex items-center justify-center">
       {/* 桌面端自动呈 iPhone 尺寸卡片，手机端全屏贴边 */}
       <div className="relative flex h-full sm:h-[844px] sm:max-h-[calc(100vh-2.5rem)] w-full max-w-[430px] flex-col bg-[#FAF8F5] sm:rounded-[40px] sm:shadow-2xl sm:border sm:border-stone-200/80 overflow-hidden">
-        {/* 顶部栏：多猫切换与档案入口 */}
+        {/* 顶部栏：品牌名、多猫切换与档案入口 */}
         <header className="safe-top sticky top-0 z-30 bg-[#FAF8F5]/90 backdrop-blur-xl px-4 pb-3 border-b border-stone-200/60">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <span className="text-base leading-none">🐾</span>
+              <h1 className="text-base font-extrabold tracking-tight text-stone-900">
+                杨旺旺の喵
+              </h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCat(activeCat);
+                setCatModalOpen(true);
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 active:scale-95"
+              title="小猫档案"
+            >
+              <Settings2 className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
               {state.cats.map((cat) => {
                 const isActive = cat.id === activeCat.id;
                 return (
@@ -212,19 +231,6 @@ export function App() {
               >
                 <Plus className="h-4 w-4" />
               </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setEditingCat(activeCat);
-                setCatModalOpen(true);
-              }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 active:scale-95"
-              title="小猫档案"
-            >
-              <Settings2 className="h-4 w-4" />
-            </button>
           </div>
 
           <div className="mt-1.5 flex items-center gap-2 text-[11px] text-stone-500 px-1">

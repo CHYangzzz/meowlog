@@ -1,7 +1,7 @@
 {
   "name": "cat-tracker",
   "version": "1.0.0",
-  "description": "喵记 MeowLog - 可自由定制的小猫日常记录 PWA",
+  "description": "杨旺旺の喵 - 可自由定制的小猫日常记录 PWA",
   "private": true,
   "type": "module",
   "scripts": {

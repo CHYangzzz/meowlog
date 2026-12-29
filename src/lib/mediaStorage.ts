@@ -172,32 +172,282 @@ export async function uploadGrowthPhoto(
 export interface UploadedVideoResult {
   videoUrl: string;
   thumbUrl?: string;
+  originalBytes: number;
+  uploadedBytes: number;
+  compressed: boolean;
+}
+
+export interface VideoUploadCallbacks {
+  onStage?: (stage: 'compressing' | 'uploading') => void;
+  onProgress?: (pct: number) => void;
+}
+
+function pickMp4RecorderMime(): string | null {
+  if (typeof MediaRecorder === 'undefined') return null;
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1.4D401E,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+  ];
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }
 
 /**
- * 上传视频或实况动态短片（Supabase 免费版单文件上限 50MB，带真实进度回调）
+ * 浏览器端硬件加速视频压缩（4K/高码率 -> 720p ~1.5Mbps MP4，通常体积缩小 75%–90%）
+ * 保留声音；若设备不支持或压缩未明显减小体积，返回 null 自动回退原片上传。
+ */
+async function compressVideoFile(
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<{ blob: Blob; thumbUrl?: string } | null> {
+  const mimeType = pickMp4RecorderMime();
+  if (!mimeType) return null;
+
+  const objectUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.src = objectUrl;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.crossOrigin = 'anonymous';
+  video.style.position = 'fixed';
+  video.style.left = '-9999px';
+  video.style.top = '-9999px';
+  video.style.width = '1px';
+  video.style.height = '1px';
+  video.style.opacity = '0.01';
+  document.body.appendChild(video);
+
+  let audioCtx: AudioContext | null = null;
+  let rafId = 0;
+
+  const cleanup = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch {
+      // ignore
+    }
+    video.remove();
+    URL.revokeObjectURL(objectUrl);
+    if (audioCtx) {
+      audioCtx.close().catch(() => undefined);
+      audioCtx = null;
+    }
+  };
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('load timeout')), 8000);
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      video.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('video decode failed'));
+      };
+    });
+
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    // 超过 90 秒的超长视频不强行实时重录，避免用户久等
+    if (!duration || duration > 90) {
+      cleanup();
+      return null;
+    }
+
+    const srcW = video.videoWidth || 1280;
+    const srcH = video.videoHeight || 720;
+    const maxLong = 1280;
+    const maxShort = 720;
+    const longSide = Math.max(srcW, srcH);
+    const shortSide = Math.min(srcW, srcH);
+    const scale = Math.min(1, maxLong / longSide, maxShort / shortSide);
+    // H.264 要求宽高为偶数
+    const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
+    const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof canvas.captureStream !== 'function') {
+      cleanup();
+      return null;
+    }
+
+    const canvasStream = canvas.captureStream(30);
+    const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+    // 通过 Web Audio 抓取原始音频轨且不外放声音
+    let hasAudio = false;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => undefined);
+        }
+        const source = audioCtx.createMediaElementSource(video);
+        const dest = audioCtx.createMediaStreamDestination();
+        source.connect(dest);
+        for (const t of dest.stream.getAudioTracks()) {
+          tracks.push(t);
+          hasAudio = true;
+        }
+      }
+    } catch {
+      hasAudio = false;
+    }
+
+    video.muted = !hasAudio;
+
+    try {
+      await video.play();
+    } catch {
+      // 若系统禁止带音轨播放，放弃有损静音压缩，回退直传原片保住声音
+      cleanup();
+      return null;
+    }
+
+    const combinedStream = new MediaStream(tracks);
+    const recorder = new MediaRecorder(combinedStream, {
+      mimeType,
+      videoBitsPerSecond: 1_500_000,
+      audioBitsPerSecond: 96_000,
+    });
+
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    let thumbUrl: string | undefined;
+
+    const resultBlob = await new Promise<Blob | null>((resolve) => {
+      const hardTimeout = window.setTimeout(() => {
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {
+          // ignore
+        }
+        resolve(null);
+      }, Math.max(25000, duration * 2200));
+
+      recorder.onerror = () => {
+        window.clearTimeout(hardTimeout);
+        resolve(null);
+      };
+
+      recorder.onstop = () => {
+        window.clearTimeout(hardTimeout);
+        resolve(new Blob(chunks, { type: 'video/mp4' }));
+      };
+
+      video.onended = () => {
+        onProgress?.(100);
+        try {
+          if (recorder.state !== 'inactive') recorder.stop();
+        } catch {
+          // ignore
+        }
+      };
+
+      const drawLoop = () => {
+        if (video.ended || recorder.state === 'inactive') return;
+        ctx.drawImage(video, 0, 0, outW, outH);
+        if (!thumbUrl && video.currentTime >= 0.05) {
+          try {
+            thumbUrl = canvas.toDataURL('image/jpeg', 0.78);
+          } catch {
+            // ignore
+          }
+        }
+        if (duration > 0) {
+          onProgress?.(Math.min(99, Math.round((video.currentTime / duration) * 100)));
+        }
+        rafId = requestAnimationFrame(drawLoop);
+      };
+
+      recorder.start(500);
+      drawLoop();
+    });
+
+    cleanup();
+
+    if (!resultBlob || resultBlob.size < 30_000 || resultBlob.size >= file.size * 0.88) {
+      return null;
+    }
+
+    return { blob: resultBlob, thumbUrl };
+  } catch {
+    cleanup();
+    return null;
+  }
+}
+
+/**
+ * 上传视频或实况动态短片（大于 4MB 时默认自动硬件压缩成 720p MP4；支持两段式进度回调）
  */
 export async function uploadGrowthVideo(
   file: File,
   config?: SyncConfig,
-  onProgress?: (pct: number) => void
+  callbacks?: VideoUploadCallbacks & { autoCompress?: boolean }
 ): Promise<UploadedVideoResult> {
-  const maxBytes = 50 * 1024 * 1024;
-  if (file.size > maxBytes) {
-    const mb = (file.size / 1024 / 1024).toFixed(1);
-    throw new Error(`这段视频 ${mb}MB，超过免费云相册单文件 50MB 上限，请先在相册裁短一点`);
-  }
   if (!config?.supabaseUrl || !config?.supabaseAnonKey) {
     throw new Error('上传视频需要先开启家庭云同步（Supabase Storage）');
   }
 
-  const rawExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
-  const ext = ['mp4', 'mov', 'm4v', 'webm'].includes(rawExt) ? rawExt : 'mp4';
+  const autoCompress = callbacks?.autoCompress ?? true;
+  let uploadBlob: Blob = file;
+  let thumbUrl: string | undefined;
+  let compressed = false;
+  let ext = file.name.split('.').pop()?.toLowerCase() || 'mp4';
+  if (!['mp4', 'mov', 'm4v', 'webm'].includes(ext)) ext = 'mp4';
 
-  // 首帧缩略图与上传并行执行，不阻塞上传进度
-  const [thumbUrl, videoUrl] = await Promise.all([
-    extractVideoThumbnail(file),
-    uploadBlobToSupabase(file, ext, config, onProgress),
+  // 超过 4MB 的视频自动尝试 720p 压缩
+  if (autoCompress && file.size > 4 * 1024 * 1024) {
+    callbacks?.onStage?.('compressing');
+    callbacks?.onProgress?.(1);
+    const comp = await compressVideoFile(file, callbacks?.onProgress);
+    if (comp) {
+      uploadBlob = comp.blob;
+      thumbUrl = comp.thumbUrl;
+      compressed = true;
+      ext = 'mp4';
+    }
+  }
+
+  const maxBytes = 50 * 1024 * 1024;
+  if (uploadBlob.size > maxBytes) {
+    const mb = (uploadBlob.size / 1024 / 1024).toFixed(1);
+    throw new Error(`这段视频 ${mb}MB，超过免费云相册单文件 50MB 上限，请先在相册裁短一点`);
+  }
+
+  callbacks?.onStage?.('uploading');
+  callbacks?.onProgress?.(1);
+
+  const [extractedThumb, videoUrl] = await Promise.all([
+    thumbUrl ? Promise.resolve(thumbUrl) : extractVideoThumbnail(file),
+    uploadBlobToSupabase(uploadBlob, ext, config, callbacks?.onProgress),
   ]);
-  return { videoUrl, thumbUrl };
+
+  return {
+    videoUrl,
+    thumbUrl: extractedThumb,
+    originalBytes: file.size,
+    uploadedBytes: uploadBlob.size,
+    compressed,
+  };
 }

@@ -218,6 +218,7 @@ const LightboxMediaViewer: React.FC<{
 interface UploadTask {
   id: string;
   kind: 'photo' | 'video' | 'live';
+  stage: 'compressing' | 'uploading';
   previewUrl?: string;
   sizeLabel: string;
   progress: number;
@@ -243,6 +244,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
   const [media, setMedia] = useState<MomentMediaItem[]>([]);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
+  const [autoCompressVideo, setAutoCompressVideo] = useState(true);
   const [liveDraftPhoto, setLiveDraftPhoto] = useState<string | null>(null);
   const [lightboxItem, setLightboxItem] = useState<MomentMediaItem | null>(null);
 
@@ -291,23 +293,34 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
       ...batch.map((b) => ({
         id: b.id,
         kind: (b.isVideo ? 'video' : 'photo') as 'photo' | 'video',
+        stage: (b.isVideo && autoCompressVideo && b.file.size > 4 * 1024 * 1024
+          ? 'compressing'
+          : 'uploading') as 'compressing' | 'uploading',
         previewUrl: b.previewUrl,
         sizeLabel: formatFileSize(b.file.size),
         progress: 2,
       })),
     ]);
 
-    // 2. 并发上传（最多 3 个同时传，实时刷新各自百分比进度）
+    // 2. 并发上传（视频单独避免多路同时重录争抢硬件编码器，照片最多 3 路并发）
     const queue = [...batch];
+    const savedNotes: string[] = [];
     const runWorker = async () => {
       while (queue.length > 0) {
         const item = queue.shift();
         if (!item) break;
         try {
           if (item.isVideo) {
-            const res = await uploadGrowthVideo(item.file, syncConfig, (pct) =>
-              updateTask(item.id, { progress: pct })
-            );
+            const res = await uploadGrowthVideo(item.file, syncConfig, {
+              autoCompress: autoCompressVideo,
+              onStage: (stage) => updateTask(item.id, { stage, progress: 1 }),
+              onProgress: (pct) => updateTask(item.id, { progress: pct }),
+            });
+            if (res.compressed) {
+              savedNotes.push(
+                `视频已压缩：${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
+              );
+            }
             setMedia((prev) => [
               ...prev,
               {
@@ -341,7 +354,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
       }
     };
 
-    await Promise.all([runWorker(), runWorker(), runWorker()]);
+    const hasVideoInBatch = batch.some((b) => b.isVideo);
+    await Promise.all(hasVideoInBatch ? [runWorker(), runWorker()] : [runWorker(), runWorker(), runWorker()]);
+    if (savedNotes.length) {
+      setUploadMsg(`🗜️ ${savedNotes.join('；')}`);
+    }
   };
 
   const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -357,6 +374,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
       {
         id,
         kind: isLive ? 'live' : 'video',
+        stage: autoCompressVideo && file.size > 4 * 1024 * 1024 ? 'compressing' : 'uploading',
         previewUrl: liveDraftPhoto ?? undefined,
         sizeLabel: formatFileSize(file.size),
         progress: 2,
@@ -364,9 +382,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     ]);
 
     try {
-      const res = await uploadGrowthVideo(file, syncConfig, (pct) =>
-        updateTask(id, { progress: pct })
-      );
+      const res = await uploadGrowthVideo(file, syncConfig, {
+        autoCompress: autoCompressVideo,
+        onStage: (stage) => updateTask(id, { stage, progress: 1 }),
+        onProgress: (pct) => updateTask(id, { progress: pct }),
+      });
       if (liveDraftPhoto) {
         setMedia((prev) => [
           ...prev,
@@ -378,7 +398,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
           },
         ]);
         setLiveDraftPhoto(null);
-        setUploadMsg('实况图已合成！发布后长按照片即可播放动态实况 ✨');
+        setUploadMsg(
+          res.compressed
+            ? `实况图已合成（已压缩 ${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}）✨`
+            : '实况图已合成！发布后长按照片即可播放动态实况 ✨'
+        );
       } else {
         setMedia((prev) => [
           ...prev,
@@ -389,6 +413,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
             videoUrl: res.videoUrl,
           },
         ]);
+        if (res.compressed) {
+          setUploadMsg(
+            `🗜️ 视频已压缩：${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
+          );
+        }
       }
       setUploadTasks((prev) => prev.filter((t) => t.id !== id));
     } catch (err) {
@@ -406,7 +435,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     setUploadMsg('正在处理实况封面图...');
     setUploadTasks((prev) => [
       ...prev,
-      { id, kind: 'live', sizeLabel: formatFileSize(file.size), progress: 15 },
+      { id, kind: 'live', stage: 'uploading', sizeLabel: formatFileSize(file.size), progress: 15 },
     ]);
     try {
       const res = await uploadGrowthPhoto(file, syncConfig, (pct) =>
@@ -664,6 +693,21 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                   </label>
                 </div>
 
+                <button
+                  type="button"
+                  onClick={() => setAutoCompressVideo((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-xl bg-stone-50 border border-stone-200/80 px-3 py-2 text-[11px] font-medium text-stone-700"
+                >
+                  <span>🗜️ 自动压缩大视频（&gt;4MB 自动转 720p，省 80% 空间）</span>
+                  <span
+                    className={`ml-2 inline-flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 transition ${
+                      autoCompressVideo ? 'bg-orange-500 justify-end' : 'bg-stone-300 justify-start'
+                    }`}
+                  >
+                    <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                  </span>
+                </button>
+
                 <p className="text-[11px] leading-relaxed text-stone-400">
                   💡 苹果实况图：直接点「选照片/实况」会导入高清静帧；如果想保留长按会动的 <strong>LIVE 效果</strong>，先在 iPhone 相册点实况图右上角「…」→「存储为视频」，再点「实况LIVE模式」先选照片再选该短视频即可！
                 </p>
@@ -731,10 +775,14 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                             </>
                           ) : (
                             <>
-                              <div className="text-xs font-bold text-white">{task.progress}%</div>
+                              <div className="text-[10px] font-semibold text-amber-200">
+                                {task.stage === 'compressing' ? '压缩中' : '上传中'} {task.progress}%
+                              </div>
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/25">
                                 <div
-                                  className="h-full rounded-full bg-orange-400 transition-all duration-150"
+                                  className={`h-full rounded-full transition-all duration-150 ${
+                                    task.stage === 'compressing' ? 'bg-amber-400' : 'bg-orange-400'
+                                  }`}
                                   style={{ width: `${task.progress}%` }}
                                 />
                               </div>

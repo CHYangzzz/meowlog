@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Camera, Star, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Mic, MicOff, Star, Trash2, X } from 'lucide-react';
 import { CatRecord, RecordTypeDefinition } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import { compressImageFile } from '../lib/helpers';
+import { useVoiceInput } from '../lib/voice';
 
 interface RecordModalProps {
   open: boolean;
@@ -37,6 +38,15 @@ export const RecordModal: React.FC<RecordModalProps> = ({
   const [timeInput, setTimeInput] = useState('');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
   const [uploading, setUploading] = useState(false);
+  const noteBaseRef = useRef('');
+  const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const noteVoice = useVoiceInput({
+    onTranscript: (spoken) => {
+      const prefix = noteBaseRef.current ? `${noteBaseRef.current} ` : '';
+      setNote(`${prefix}${spoken}`);
+    },
+  });
 
   useEffect(() => {
     if (!open || !type) return;
@@ -250,14 +260,38 @@ export const RecordModal: React.FC<RecordModalProps> = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-stone-600">备注</label>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-semibold text-stone-600">备注</label>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!noteVoice.listening) {
+                    noteBaseRef.current = note.trim();
+                    if (!noteVoice.supported) noteTextareaRef.current?.focus();
+                  }
+                  noteVoice.toggle();
+                }}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition active:scale-95 ${
+                  noteVoice.listening
+                    ? 'bg-rose-500 text-white animate-pulse'
+                    : 'bg-stone-100 text-stone-600 hover:bg-orange-50 hover:text-orange-600'
+                }`}
+              >
+                {noteVoice.listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                <span>{noteVoice.listening ? '停止录音' : '语音备注'}</span>
+              </button>
+            </div>
             <textarea
+              ref={noteTextareaRef}
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="补充细节（可选）..."
+              placeholder="补充细节，或点右上角语音备注（可选）..."
               className="w-full resize-none rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm text-stone-900 outline-none focus:border-orange-400 focus:bg-white"
             />
+            {noteVoice.hint && (
+              <p className="mt-1 text-[11px] text-stone-500">{noteVoice.hint}</p>
+            )}
           </div>
 
           <div>

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { BellRing, Check, Plus, Sparkles, ArrowRight } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { BellRing, Check, Mic, MicOff, Pencil, Plus, Sparkles, ArrowRight } from 'lucide-react';
 import { CatProfile, CatRecord, RecordTypeDefinition } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 import {
@@ -9,6 +9,7 @@ import {
   isSameDay,
 } from '../lib/helpers';
 import { buildRecordFromQuickEntry, parseQuickText } from '../lib/quickParser';
+import { useVoiceInput } from '../lib/voice';
 import { PLUGIN_REGISTRY } from '../plugins/registry';
 
 interface HomeViewProps {
@@ -17,6 +18,7 @@ interface HomeViewProps {
   recordTypes: RecordTypeDefinition[];
   enabledPlugins: string[];
   onOpenRecordModal: (type: RecordTypeDefinition) => void;
+  onEditType: (type: RecordTypeDefinition) => void;
   onQuickAdd: (typeId: string, payload: Record<string, string | number | boolean>, note?: string) => void;
   onAddParsedRecord: (record: CatRecord) => void;
   onSwitchToTimeline: () => void;
@@ -29,6 +31,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   recordTypes,
   enabledPlugins,
   onOpenRecordModal,
+  onEditType,
   onQuickAdd,
   onAddParsedRecord,
   onSwitchToTimeline,
@@ -36,6 +39,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
 }) => {
   const [quickText, setQuickText] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [showAllReminders, setShowAllReminders] = useState(false);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
+
+  const voice = useVoiceInput({
+    onTranscript: (text) => {
+      setQuickText(text);
+    },
+  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -58,6 +69,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const reminders = computeReminders(records, recordTypes);
   const urgentReminders = reminders.filter((r) => r.daysLeft <= 10);
+  const displayedReminders =
+    showAllReminders || urgentReminders.length === 0 ? reminders : urgentReminders;
 
   const quickTypes = recordTypes.filter((t) => t.enabled && t.showInQuickBar);
   const typeMap = new Map(recordTypes.map((t) => [t.id, t]));
@@ -67,10 +80,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const handleQuickTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!parsedPreview) return;
+    if (voice.listening) voice.stop();
     const rec = buildRecordFromQuickEntry(cat.id, parsedPreview);
     onAddParsedRecord(rec);
     setQuickText('');
+    voice.clearHint();
     showToast(`已记：${parsedPreview.summary}`);
+  };
+
+  const handleVoiceClick = () => {
+    if (!voice.supported) {
+      quickInputRef.current?.focus();
+    }
+    voice.toggle();
   };
 
   const handleInstantPreset = (
@@ -95,22 +117,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       )}
 
-      {/* 一句话智能速记 */}
+      {/* 一句话 / 语音智能速记 */}
       <form
         onSubmit={handleQuickTextSubmit}
-        className="rounded-3xl bg-white border border-stone-200/80 p-3 shadow-xs"
+        className={`rounded-3xl bg-white border p-3 shadow-xs transition ${
+          voice.listening ? 'border-rose-300 ring-2 ring-rose-100' : 'border-stone-200/80'
+        }`}
       >
         <div className="flex items-center gap-2">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-orange-500">
             <Sparkles className="h-4 w-4" />
           </span>
           <input
+            ref={quickInputRef}
             type="text"
             value={quickText}
-            onChange={(e) => setQuickText(e.target.value)}
-            placeholder="一句话速记：如「喝了45ml骗水」「喂80g巅峰罐头5星」"
+            onChange={(e) => {
+              setQuickText(e.target.value);
+              if (voice.hint && !voice.listening) voice.clearHint();
+            }}
+            placeholder="打字或点右侧语音：如「喝了50毫升水」"
             className="min-w-0 flex-1 bg-transparent text-sm text-stone-800 placeholder:text-stone-400 outline-none"
           />
+          <button
+            type="button"
+            onClick={handleVoiceClick}
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl transition active:scale-95 ${
+              voice.listening
+                ? 'bg-rose-500 text-white animate-pulse shadow-sm'
+                : 'bg-stone-100 text-stone-600 hover:bg-orange-50 hover:text-orange-600'
+            }`}
+            title={voice.listening ? '停止语音输入' : '语音速记'}
+          >
+            {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+          </button>
           {parsedPreview && (
             <button
               type="submit"
@@ -120,10 +160,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           )}
         </div>
+        {voice.hint && (
+          <div
+            className={`mt-2 rounded-2xl px-3 py-1.5 text-[11px] ${
+              voice.listening
+                ? 'bg-rose-50 text-rose-600 font-medium'
+                : 'bg-stone-50 text-stone-500'
+            }`}
+          >
+            {voice.listening ? '🎙️ ' : '💡 '}
+            {voice.hint}
+          </div>
+        )}
         {parsedPreview && (
           <div className="mt-2 flex items-center justify-between rounded-2xl bg-orange-50/70 px-3 py-1.5 text-xs text-orange-800">
             <span>识别结果：{parsedPreview.summary}</span>
-            <span className="text-[11px] text-orange-500">回车保存</span>
+            <span className="text-[11px] text-orange-500">点「记下」保存</span>
           </div>
         )}
       </form>
@@ -166,29 +218,52 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </div>
 
-      {/* 周期提醒（驱虫、剪指甲、自定义周期项） */}
-      {urgentReminders.length > 0 && (
+      {/* 周期提醒（驱虫、剪指甲、自定义周期项 — 支持直接点频率修改天数） */}
+      {reminders.length > 0 && (
         <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs">
           <div className="flex items-center justify-between mb-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
               <BellRing className="h-3.5 w-3.5 text-orange-500" />
               <span>周期提醒</span>
             </div>
-            <span className="text-[11px] text-stone-400">完成后自动顺延</span>
+            {reminders.length > urgentReminders.length && urgentReminders.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowAllReminders((v) => !v)}
+                className="text-[11px] font-medium text-orange-600 active:opacity-70"
+              >
+                {showAllReminders ? '收起远期' : `全部周期 (${reminders.length})`}
+              </button>
+            ) : (
+              <span className="text-[11px] text-stone-400">点频率可改天数</span>
+            )}
           </div>
           <div className="space-y-2">
-            {urgentReminders.map((item) => {
+            {displayedReminders.map((item) => {
               const overdue = item.daysLeft < 0;
               const dueToday = item.daysLeft === 0;
               return (
                 <div
                   key={item.type.id}
-                  className="flex items-center justify-between rounded-2xl bg-stone-50 px-3 py-2.5"
+                  className="flex items-center justify-between gap-2 rounded-2xl bg-stone-50 px-3 py-2.5"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-lg">{item.type.emoji}</span>
-                    <div>
-                      <div className="text-sm font-semibold text-stone-800">{item.type.name}</div>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-lg shrink-0">{item.type.emoji}</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-semibold text-stone-800 truncate">
+                          {item.type.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onEditType(item.type)}
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-white border border-stone-200 px-2 py-0.5 text-[10px] font-medium text-stone-500 hover:border-orange-300 hover:text-orange-600 active:scale-95"
+                          title={`修改${item.type.name}的提醒频率`}
+                        >
+                          <span>每{item.type.cycleDays}天</span>
+                          <Pencil className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
                       <div
                         className={`text-xs ${
                           !item.lastRecord
@@ -201,19 +276,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         }`}
                       >
                         {!item.lastRecord
-                          ? `首次待记录（每 ${item.type.cycleDays} 天提醒）`
+                          ? '首次待记录'
                           : overdue
                           ? `已逾期 ${Math.abs(item.daysLeft)} 天`
                           : dueToday
                           ? '今天到期'
-                          : `${item.daysLeft} 天后到期（每 ${item.type.cycleDays} 天）`}
+                          : `${item.daysLeft} 天后到期`}
                       </div>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => onOpenRecordModal(item.type)}
-                    className="rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
+                    className="shrink-0 rounded-xl bg-stone-900 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
                   >
                     去打卡
                   </button>

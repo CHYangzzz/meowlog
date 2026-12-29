@@ -7,13 +7,93 @@ export interface ParsedQuickEntry {
   summary: string;
 }
 
+const CN_DIGIT: Record<string, number> = {
+  零: 0,
+  〇: 0,
+  一: 1,
+  二: 2,
+  两: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+
+function chineseIntToNumber(s: string): number | null {
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s);
+  let total = 0;
+  let cur = 0;
+  let matched = false;
+  for (const ch of s) {
+    if (ch in CN_DIGIT) {
+      cur = CN_DIGIT[ch];
+      matched = true;
+    } else if (ch === '百') {
+      total += (cur || 1) * 100;
+      cur = 0;
+      matched = true;
+    } else if (ch === '十') {
+      total += (cur || 1) * 10;
+      cur = 0;
+      matched = true;
+    } else {
+      return null;
+    }
+  }
+  return matched ? total + cur : null;
+}
+
 /**
- * 本地一句话速记解析器（零延迟、免 API Key）
+ * 将中文口语数字转换为阿拉伯数字，大幅提升语音速记识别准确率
+ * 例如：「喝了五十毫升骗水」->「喝了50毫升骗水」、「四点三五公斤」->「4.35公斤」、「五星」->「5星」
+ */
+export function normalizeSpokenChinese(input: string): string {
+  let out = input.trim();
+
+  // 小数：如「四点三五」/「4点3」
+  out = out.replace(
+    /([零〇一二两三四五六七八九十百\d]+)点([零〇一二两三四五六七八九\d]+)/g,
+    (_m, intPart: string, decPart: string) => {
+      const iv = chineseIntToNumber(intPart);
+      if (iv === null) return _m;
+      const decDigits = decPart
+        .split('')
+        .map((c) => (c in CN_DIGIT ? String(CN_DIGIT[c]) : c))
+        .join('');
+      return `${iv}.${decDigits}`;
+    }
+  );
+
+  // 整数：如「五十」「一百二十」「八十五」「两」「五」
+  out = out.replace(
+    /([一二两三四五六七八九]?百(?:[零〇]?[一二两三四五六七八九]十?[一二两三四五六七八九]?|十[一二两三四五六七八九]?)?|[一二两三四五六七八九]?十[一二两三四五六七八九]?|[一二两三四五六七八九])(?=\s*(?:ml|毫升|克|g|kg|公斤|斤|星|分|天|次|罐))/gi,
+    (m) => {
+      const val = chineseIntToNumber(m);
+      return val !== null ? String(val) : m;
+    }
+  );
+
+  // 常见口语份量：半罐 / 1罐
+  if (/半罐/.test(out) && !/\d+\s*(?:g|克)/i.test(out)) {
+    out = out.replace(/半罐/, '40克罐头');
+  } else if (/1罐/.test(out) && !/\d+\s*(?:g|克)/i.test(out)) {
+    out = out.replace(/1罐/, '85克罐头');
+  }
+
+  return out;
+}
+
+/**
+ * 本地一句话 / 语音速记解析器（零延迟、免 API Key）
  * 示例：
- * - "喝了 45ml 骗水"
- * - "喂了 80g 巅峰牛肉罐 5星"
+ * - "喝了五十毫升骗水" / "喝了 45ml 骗水"
+ * - "喂了八十克巅峰牛肉罐五星"
  * - "外驱 大宠爱"
- * - "称重 4.4kg"
+ * - "称重四点四公斤" / "称重 4.4kg"
  * - "便便有点软"
  * - 也支持匹配任意自定义记录类型的名称（如 "剪指甲 很配合"）
  */
@@ -21,8 +101,9 @@ export function parseQuickText(
   input: string,
   recordTypes: RecordTypeDefinition[]
 ): ParsedQuickEntry | null {
-  const text = input.trim();
-  if (!text) return null;
+  const raw = input.trim();
+  if (!raw) return null;
+  const text = normalizeSpokenChinese(raw);
 
   // 1. 喝水
   if (/喝|水|ml|毫升|饮水/i.test(text) && !/驱虫/.test(text)) {

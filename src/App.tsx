@@ -487,6 +487,10 @@ export function App() {
                 setEditingRecord(null);
                 setRecordModalType(type);
               }}
+              onEditType={(type) => {
+                setEditingType(type);
+                setTypeModalOpen(true);
+              }}
               onQuickAdd={handleQuickAdd}
               onAddParsedRecord={handleAddParsedRecord}
               onSwitchToTimeline={() => setActiveTab('timeline')}

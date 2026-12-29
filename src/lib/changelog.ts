@@ -5,13 +5,22 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.3.0';
 
 /**
  * 每次发布新功能只需在最顶部新增一条版本记录，
  * 你和家人下次打开 App 时就会自动收到更新公告弹窗。
  */
 export const CHANGELOG: ReleaseNote[] = [
+  {
+    version: '1.3.0',
+    date: '2026-12-29',
+    title: '新增语音速记 & 周期频率一键修改',
+    highlights: [
+      '🎙️ 新增中文语音输入：首页速记栏与记录备注栏均支持点麦克风直接说话打卡，支持口语中文数字（如「喝了五十毫升骗水」「喂了八十克巅峰罐头五星」「称重四点三公斤」）',
+      '⏱️ 首页周期提醒新增「每X天 ✎」快捷按钮和「全部周期」展开，随时在 App 里 1 秒修改驱虫、剪指甲、疫苗等提醒频率并自动同步给家人',
+    ],
+  },
   {
     version: '1.2.1',
     date: '2026-12-29',

@@ -103,6 +103,20 @@ const LivePhotoCard: React.FC<{
   );
 };
 
+interface UploadTask {
+  id: string;
+  kind: 'photo' | 'video' | 'live';
+  previewUrl?: string;
+  sizeLabel: string;
+  progress: number;
+  error?: string;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
 export const MomentsView: React.FC<MomentsViewProps> = ({
   cat,
   moments,
@@ -115,10 +129,12 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
   const [caption, setCaption] = useState('');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [media, setMedia] = useState<MomentMediaItem[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
   const [liveDraftPhoto, setLiveDraftPhoto] = useState<string | null>(null);
   const [lightboxItem, setLightboxItem] = useState<MomentMediaItem | null>(null);
+
+  const uploading = uploadTasks.some((t) => !t.error && t.progress < 100);
 
   const captionBaseRef = useRef('');
   const captionVoice = useVoiceInput({
@@ -133,69 +149,117 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     setCaption('');
     setSelectedTags([]);
     setMedia([]);
+    setUploadTasks([]);
     setUploadMsg(null);
     setLiveDraftPhoto(null);
   };
 
+  const updateTask = (taskId: string, patch: Partial<UploadTask>) => {
+    setUploadTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+  };
+
   const handleMixedMediaFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
+    const files = Array.from(e.target.files ?? []).slice(0, 9);
+    e.target.value = '';
     if (!files.length) return;
-    setUploading(true);
-    setUploadMsg(`正在处理 ${files.length} 个文件（照片/视频）...`);
-    const added: MomentMediaItem[] = [];
-    const errors: string[] = [];
-    try {
-      for (const file of files.slice(0, 9)) {
-        const isVideo =
-          file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+
+    setUploadMsg(null);
+
+    // 1. 立即为所有选中的照片/视频生成占位预览卡片与进度条
+    const batch = files.map((file) => {
+      const isVideo =
+        file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
+      const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const previewUrl = !isVideo ? URL.createObjectURL(file) : undefined;
+      return { file, isVideo, id, previewUrl };
+    });
+
+    setUploadTasks((prev) => [
+      ...prev,
+      ...batch.map((b) => ({
+        id: b.id,
+        kind: (b.isVideo ? 'video' : 'photo') as 'photo' | 'video',
+        previewUrl: b.previewUrl,
+        sizeLabel: formatFileSize(b.file.size),
+        progress: 2,
+      })),
+    ]);
+
+    // 2. 并发上传（最多 3 个同时传，实时刷新各自百分比进度）
+    const queue = [...batch];
+    const runWorker = async () => {
+      while (queue.length > 0) {
+        const item = queue.shift();
+        if (!item) break;
         try {
-          if (isVideo) {
-            setUploadMsg(`正在上传视频「${file.name}」到云相册...`);
-            const res = await uploadGrowthVideo(file, syncConfig);
-            added.push({
-              id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'video',
-              url: res.thumbUrl || './apple-touch-icon.png',
-              videoUrl: res.videoUrl,
-            });
+          if (item.isVideo) {
+            const res = await uploadGrowthVideo(item.file, syncConfig, (pct) =>
+              updateTask(item.id, { progress: pct })
+            );
+            setMedia((prev) => [
+              ...prev,
+              {
+                id: item.id,
+                kind: 'video',
+                url: res.thumbUrl || './apple-touch-icon.png',
+                videoUrl: res.videoUrl,
+              },
+            ]);
           } else {
-            const res = await uploadGrowthPhoto(file, syncConfig);
-            added.push({
-              id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'photo',
-              url: res.url,
-            });
+            const res = await uploadGrowthPhoto(item.file, syncConfig, (pct) =>
+              updateTask(item.id, { progress: pct })
+            );
+            setMedia((prev) => [
+              ...prev,
+              {
+                id: item.id,
+                kind: 'photo',
+                url: res.url,
+              },
+            ]);
           }
+          setUploadTasks((prev) => prev.filter((t) => t.id !== item.id));
         } catch (err) {
-          errors.push(err instanceof Error ? err.message : `${file.name} 上传失败`);
+          const msg = err instanceof Error ? err.message : '上传失败';
+          updateTask(item.id, { error: msg, progress: 0 });
+          setUploadMsg(msg);
+        } finally {
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
         }
       }
-      if (added.length) {
-        setMedia((prev) => [...prev, ...added]);
-      }
-      setUploadMsg(
-        errors.length
-          ? `${errors[0]}（请先在 Supabase SQL Editor 运行建桶 SQL 创建 cat-moments 云相册桶）`
-          : null
-      );
-    } finally {
-      setUploading(false);
-      e.target.value = '';
-    }
+    };
+
+    await Promise.all([runWorker(), runWorker(), runWorker()]);
   };
 
   const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setUploading(true);
-    setUploadMsg('正在上传视频到云相册（请稍候）...');
+
+    const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const isLive = Boolean(liveDraftPhoto);
+    setUploadMsg(null);
+    setUploadTasks((prev) => [
+      ...prev,
+      {
+        id,
+        kind: isLive ? 'live' : 'video',
+        previewUrl: liveDraftPhoto ?? undefined,
+        sizeLabel: formatFileSize(file.size),
+        progress: 2,
+      },
+    ]);
+
     try {
-      const res = await uploadGrowthVideo(file, syncConfig);
+      const res = await uploadGrowthVideo(file, syncConfig, (pct) =>
+        updateTask(id, { progress: pct })
+      );
       if (liveDraftPhoto) {
         setMedia((prev) => [
           ...prev,
           {
-            id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id,
             kind: 'live',
             url: liveDraftPhoto,
             videoUrl: res.videoUrl,
@@ -207,40 +271,41 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
         setMedia((prev) => [
           ...prev,
           {
-            id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id,
             kind: 'video',
             url: res.thumbUrl || './apple-touch-icon.png',
             videoUrl: res.videoUrl,
           },
         ]);
-        setUploadMsg(null);
       }
+      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
     } catch (err) {
-      setUploadMsg(
-        err instanceof Error
-          ? `${err.message}（若刚升级，请确认 Supabase 已执行 schema.sql 创建 cat-moments 云相册桶）`
-          : '视频上传失败'
-      );
-    } finally {
-      setUploading(false);
-      e.target.value = '';
+      const msg = err instanceof Error ? err.message : '视频上传失败';
+      updateTask(id, { error: msg, progress: 0 });
+      setUploadMsg(msg);
     }
   };
 
   const handleLiveCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    setUploading(true);
+    const id = `live-cover-${Date.now()}`;
     setUploadMsg('正在处理实况封面图...');
+    setUploadTasks((prev) => [
+      ...prev,
+      { id, kind: 'live', sizeLabel: formatFileSize(file.size), progress: 15 },
+    ]);
     try {
-      const res = await uploadGrowthPhoto(file, syncConfig);
+      const res = await uploadGrowthPhoto(file, syncConfig, (pct) =>
+        updateTask(id, { progress: pct })
+      );
       setLiveDraftPhoto(res.url);
-      setUploadMsg('实况封面已就绪！再点「选实况动态视频」即可合成可长按播放的 LIVE 实况图');
+      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
+      setUploadMsg('实况封面已就绪！再点「再选实况短视频」即可合成可长按播放的 LIVE 实况图');
     } catch {
+      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
       setUploadMsg('实况封面处理失败');
-    } finally {
-      setUploading(false);
-      e.target.value = '';
     }
   };
 
@@ -492,7 +557,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                   </div>
                 )}
 
-                {media.length > 0 && (
+                {(media.length > 0 || uploadTasks.length > 0) && (
                   <div className="grid grid-cols-3 gap-2 pt-1">
                     {media.map((item) => (
                       <div key={item.id} className="relative aspect-square rounded-2xl overflow-hidden border border-stone-200">
@@ -509,6 +574,49 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                         >
                           <X className="h-3 w-3" />
                         </button>
+                      </div>
+                    ))}
+                    {uploadTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="relative aspect-square rounded-2xl overflow-hidden border border-stone-200 bg-stone-900/90 flex flex-col items-center justify-center p-2 text-center"
+                      >
+                        {task.previewUrl && (
+                          <img
+                            src={task.previewUrl}
+                            alt="上传中"
+                            className="absolute inset-0 h-full w-full object-cover opacity-40"
+                          />
+                        )}
+                        <div className="relative z-10 w-full space-y-1">
+                          {task.error ? (
+                            <>
+                              <div className="text-[10px] font-bold text-rose-300">上传失败</div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setUploadTasks((prev) => prev.filter((t) => t.id !== task.id))
+                                }
+                                className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] text-white"
+                              >
+                                移除
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <div className="text-xs font-bold text-white">{task.progress}%</div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/25">
+                                <div
+                                  className="h-full rounded-full bg-orange-400 transition-all duration-150"
+                                  style={{ width: `${task.progress}%` }}
+                                />
+                              </div>
+                              <div className="text-[9px] text-white/80">
+                                {task.kind === 'video' ? '视频' : task.kind === 'live' ? '实况' : '照片'} · {task.sizeLabel}
+                              </div>
+                            </>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>

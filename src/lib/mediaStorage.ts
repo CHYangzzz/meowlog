@@ -62,42 +62,57 @@ export function extractVideoThumbnail(file: File, maxDim = 720): Promise<string 
       resolve(undefined);
     };
 
-    // 超时兜底
+    // 超时兜底（避免 iOS 大视频首帧解码卡住上传流程）
     window.setTimeout(() => {
       cleanup();
       resolve(undefined);
-    }, 4000);
+    }, 1800);
   });
 }
 
-/** 上传文件到 Supabase Storage（cat-moments 桶） */
-async function uploadBlobToSupabase(
+/** 使用 XMLHttpRequest 上传到 Supabase Storage（支持真实上传进度回调 0-100） */
+function uploadBlobToSupabase(
   blob: Blob,
   ext: string,
-  config: SyncConfig
+  config: SyncConfig,
+  onProgress?: (pct: number) => void
 ): Promise<string> {
   const base = config.supabaseUrl.replace(/\/+$/, '');
   const randomId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   const folder = config.syncKey.replace(/[^a-zA-Z0-9_-]/g, '_');
   const objectPath = `${folder}/${randomId}.${ext}`;
+  const uploadUrl = `${base}/storage/v1/object/${MEDIA_BUCKET}/${objectPath}`;
+  const publicUrl = `${base}/storage/v1/object/public/${MEDIA_BUCKET}/${objectPath}`;
 
-  const res = await fetch(`${base}/storage/v1/object/${MEDIA_BUCKET}/${objectPath}`, {
-    method: 'POST',
-    headers: {
-      apikey: config.supabaseAnonKey,
-      Authorization: `Bearer ${config.supabaseAnonKey}`,
-      'Content-Type': blob.type || 'application/octet-stream',
-      'x-upsert': 'false',
-    },
-    body: blob,
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', uploadUrl, true);
+    xhr.setRequestHeader('apikey', config.supabaseAnonKey);
+    xhr.setRequestHeader('Authorization', `Bearer ${config.supabaseAnonKey}`);
+    xhr.setRequestHeader('Content-Type', blob.type || 'application/octet-stream');
+    xhr.setRequestHeader('x-upsert', 'false');
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+        onProgress?.(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
+        resolve(publicUrl);
+      } else {
+        reject(new Error(`云相册上传失败 (${xhr.status}) ${(xhr.responseText || '').slice(0, 80)}`));
+      }
+    };
+
+    xhr.onerror = () => reject(new Error('网络波动导致上传中断，请重试'));
+    xhr.ontimeout = () => reject(new Error('上传超时，建议将长视频裁短或换更稳的网络重试'));
+    xhr.timeout = 180000;
+    xhr.send(blob);
   });
-
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '');
-    throw new Error(`云相册上传失败 (${res.status}) ${detail.slice(0, 80)}`);
-  }
-
-  return `${base}/storage/v1/object/public/${MEDIA_BUCKET}/${objectPath}`;
 }
 
 export interface UploadedPhotoResult {
@@ -111,22 +126,28 @@ export interface UploadedPhotoResult {
  */
 export async function uploadGrowthPhoto(
   file: File,
-  config?: SyncConfig
+  config?: SyncConfig,
+  onProgress?: (pct: number) => void
 ): Promise<UploadedPhotoResult> {
+  onProgress?.(15);
   const compressedDataUrl = await compressImageFile(file, 1080);
+  onProgress?.(35);
 
   if (config?.supabaseUrl && config?.supabaseAnonKey) {
     try {
       const blob = dataUrlToBlob(compressedDataUrl);
-      const url = await uploadBlobToSupabase(blob, 'jpg', config);
+      const url = await uploadBlobToSupabase(blob, 'jpg', config, (p) =>
+        onProgress?.(35 + Math.round(p * 0.65))
+      );
       return { url, storedInCloud: true };
     } catch {
-      // 降级为更紧凑的压缩图，避免撑爆状态体积
       const compact = await compressImageFile(file, 720);
+      onProgress?.(100);
       return { url: compact, storedInCloud: false };
     }
   }
 
+  onProgress?.(100);
   return { url: compressedDataUrl, storedInCloud: false };
 }
 
@@ -136,23 +157,29 @@ export interface UploadedVideoResult {
 }
 
 /**
- * 上传视频或实况动态短片（最高支持 35MB，需 Supabase Storage cat-moments 桶）
+ * 上传视频或实况动态短片（Supabase 免费版单文件上限 50MB，带真实进度回调）
  */
 export async function uploadGrowthVideo(
   file: File,
-  config?: SyncConfig
+  config?: SyncConfig,
+  onProgress?: (pct: number) => void
 ): Promise<UploadedVideoResult> {
-  const maxBytes = 35 * 1024 * 1024;
+  const maxBytes = 50 * 1024 * 1024;
   if (file.size > maxBytes) {
-    throw new Error('视频文件超过 35MB，请裁短一点再上传');
+    const mb = (file.size / 1024 / 1024).toFixed(1);
+    throw new Error(`这段视频 ${mb}MB，超过免费云相册单文件 50MB 上限，请先在相册裁短一点`);
   }
   if (!config?.supabaseUrl || !config?.supabaseAnonKey) {
     throw new Error('上传视频需要先开启家庭云同步（Supabase Storage）');
   }
 
-  const thumbUrl = await extractVideoThumbnail(file);
   const rawExt = file.name.split('.').pop()?.toLowerCase() || 'mp4';
   const ext = ['mp4', 'mov', 'm4v', 'webm'].includes(rawExt) ? rawExt : 'mp4';
-  const videoUrl = await uploadBlobToSupabase(file, ext, config);
+
+  // 首帧缩略图与上传并行执行，不阻塞上传进度
+  const [thumbUrl, videoUrl] = await Promise.all([
+    extractVideoThumbnail(file),
+    uploadBlobToSupabase(file, ext, config, onProgress),
+  ]);
   return { videoUrl, thumbUrl };
 }

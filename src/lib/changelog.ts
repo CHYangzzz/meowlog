@@ -5,13 +5,23 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 
 /**
  * 每次发布新功能只需在最顶部新增一条版本记录，
  * 你和家人下次打开 App 时就会自动收到更新公告弹窗。
  */
 export const CHANGELOG: ReleaseNote[] = [
+  {
+    version: '1.4.1',
+    date: '2026-12-29',
+    title: '相册原生左右滑动 & 自动秒级拉取新版',
+    highlights: [
+      '🖼️ 成长相册大图查看升级为 iOS 原生惯性左右滑动，支持页码（1/N）、底部圆点与左右箭头切图',
+      '⚡ 新增 version.json 自动版本检测与「定制 → 检查更新」按钮，绕过 10 分钟缓存延迟，以后发版切回前台即自动刷新',
+      '🧹 删除成长记录时自动清理云端照片，节省 1GB 免费空间',
+    ],
+  },
   {
     version: '1.4.0',
     date: '2026-12-29',

@@ -38,12 +38,21 @@ function inlineCssAndCacheBustPlugin(): Plugin {
         `$1?v=${BUILD_STAMP}$2`
       );
       htmlAsset.source = html;
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ build: BUILD_STAMP }),
+      });
     },
   };
 }
 
 export default defineConfig({
   base: './',
+  define: {
+    __BUILD_STAMP__: JSON.stringify(BUILD_STAMP),
+  },
   plugins: [react(), tailwindcss(), inlineCssAndCacheBustPlugin()],
   build: {
     cssCodeSplit: false,

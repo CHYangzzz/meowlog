@@ -361,7 +361,7 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
           <div>
             <h3 className="text-sm font-bold text-stone-800">🥫 猫粮 / 罐头 / 冻干食品库</h3>
             <p className="text-[11px] text-stone-400">
-              拍照解析包装含水量与成分，喂食时自动把食物含水计入每日饮水
+              录入常用罐头、猫粮与冻干的含水量，喂食时自动把食物含水计入每日饮水
             </p>
           </div>
           <button
@@ -370,13 +370,13 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
             className="flex shrink-0 items-center gap-1 rounded-2xl bg-orange-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>拍照录入</span>
+            <span>新增食品</span>
           </button>
         </div>
 
         {(state.foodCatalog ?? []).length === 0 ? (
           <p className="rounded-2xl bg-stone-50 py-4 text-center text-xs text-stone-400">
-            还没有录入食品，点右上角「拍照录入」扫一下罐头或猫粮成分表吧 🥫
+            还没有录入食品，点右上角「新增食品」添加常用罐头或猫粮吧 🥫
           </p>
         ) : (
           <div className="space-y-2">

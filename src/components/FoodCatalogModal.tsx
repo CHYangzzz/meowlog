@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Loader2, Sparkles, Trash2, X } from 'lucide-react';
+import { Camera, Trash2, X } from 'lucide-react';
 import { FoodCategory, FoodProduct, SyncConfig } from '../types';
-import { loadAiConfig } from '../lib/aiAnalysis';
-import { analyzeFoodLabelPhoto } from '../lib/foodLabelParser';
 import { DEFAULT_MOISTURE_PCT } from '../lib/hydration';
 import { uploadGrowthPhoto } from '../lib/mediaStorage';
 
 const CATEGORIES: FoodCategory[] = ['主食罐', '主粮', '冻干', '鲜肉/煮鸡胸', '零食猫条'];
+
+const MOISTURE_PRESETS: Record<FoodCategory, number[]> = {
+  主食罐: [75, 78, 80, 82],
+  主粮: [8, 10, 12],
+  冻干: [3, 5, 8],
+  '鲜肉/煮鸡胸': [68, 72, 75],
+  零食猫条: [80, 82, 85, 88],
+};
 
 interface FoodCatalogModalProps {
   open: boolean;
@@ -33,14 +39,11 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
   const [fatPct, setFatPct] = useState('');
   const [ingredients, setIngredients] = useState('');
   const [labelPhotoUrl, setLabelPhotoUrl] = useState<string | undefined>(undefined);
-
-  const [scanning, setScanning] = useState(false);
-  const [scanStatus, setScanStatus] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setScanStatus(null);
-    setScanning(false);
+    setUploadingPhoto(false);
     if (editingFood) {
       setName(editingFood.name);
       setBrand(editingFood.brand ?? '');
@@ -66,46 +69,23 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
 
   const handleCategoryPick = (cat: FoodCategory) => {
     setCategory(cat);
-    if (!editingFood && !scanStatus) {
+    if (!editingFood) {
       setMoisturePct(String(DEFAULT_MOISTURE_PCT[cat]));
     }
   };
 
-  const handleLabelPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleOptionalPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setScanning(true);
-    setScanStatus('准备解析包装成分表...');
+    setUploadingPhoto(true);
     try {
-      const aiCfg = loadAiConfig();
-      const [parsed, uploaded] = await Promise.all([
-        analyzeFoodLabelPhoto(file, aiCfg, (msg) => setScanStatus(msg)),
-        uploadGrowthPhoto(file, syncConfig).catch(() => null),
-      ]);
-
-      if (parsed.name && !name.trim()) setName(parsed.name);
-      if (parsed.brand && !brand.trim()) setBrand(parsed.brand);
-      setCategory(parsed.category);
-      setMoisturePct(String(parsed.moisturePct));
-      if (parsed.proteinPct !== undefined) setProteinPct(String(parsed.proteinPct));
-      if (parsed.fatPct !== undefined) setFatPct(String(parsed.fatPct));
-      if (parsed.ingredients) setIngredients(parsed.ingredients);
-      setLabelPhotoUrl(uploaded?.url || parsed.previewDataUrl);
-
-      setScanStatus(
-        parsed.source === 'vision'
-          ? '✨ AI 视觉已解析包装与成分表，请核对含水量(%)后保存'
-          : '✅ 本地 OCR 已识别成分表，请核对品名和含水量(%)（曲面反光可手动微调）'
-      );
-    } catch (err) {
-      setScanStatus(
-        err instanceof Error
-          ? `识别遇到问题：${err.message}，可直接手动填写下方参数`
-          : '识别失败，请手动填写下方参数'
-      );
+      const uploaded = await uploadGrowthPhoto(file, syncConfig);
+      setLabelPhotoUrl(uploaded.url);
+    } catch {
+      alert('图片上传失败，请重试');
     } finally {
-      setScanning(false);
+      setUploadingPhoto(false);
     }
   };
 
@@ -145,41 +125,6 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-          {/* 拍照自动识别包装/成分表 */}
-          <div className="rounded-2xl bg-gradient-to-br from-orange-50 to-amber-50/70 border border-orange-100 p-3 space-y-2">
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl bg-orange-500 py-2.5 text-xs font-bold text-white shadow-xs active:scale-[0.98]">
-              {scanning ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Camera className="h-4 w-4" />
-              )}
-              <span>{scanning ? '正在解析包装成分表...' : '拍照 / 选图自动解析品名与含水量'}</span>
-              <input
-                type="file"
-                accept="image/*"
-                disabled={scanning}
-                onChange={handleLabelPhoto}
-                className="hidden"
-              />
-            </label>
-            <p className="flex items-center gap-1 text-[11px] text-stone-500">
-              <Sparkles className="h-3 w-3 text-orange-500 shrink-0" />
-              <span>对准罐身/包装背面的「成分分析保证值（水分%、粗蛋白%）」拍照识别最准</span>
-            </p>
-            {scanStatus && (
-              <div className="rounded-xl bg-white/90 px-3 py-2 text-[11px] text-stone-700 border border-orange-100">
-                {scanStatus}
-              </div>
-            )}
-            {labelPhotoUrl && (
-              <img
-                src={labelPhotoUrl}
-                alt="成分表照片"
-                className="h-20 w-20 rounded-xl object-cover border border-orange-200"
-              />
-            )}
-          </div>
-
           {/* 分类 */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-stone-600">食品分类</label>
@@ -201,7 +146,7 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
             </div>
           </div>
 
-          {/* 品名 & 品牌 */}
+          {/* 品名 & 营养参数 */}
           <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-600">
@@ -217,25 +162,42 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-sky-700">
-                  含水量 (%) *
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  min={0}
-                  max={99}
-                  required
-                  value={moisturePct}
-                  onChange={(e) => setMoisturePct(e.target.value)}
-                  className="w-full rounded-2xl border border-sky-200 bg-sky-50/50 px-3 py-2 text-sm font-bold text-sky-900 outline-none focus:border-sky-400 focus:bg-white"
-                />
+            <div className="rounded-2xl border border-sky-100 bg-sky-50/50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-sky-800">💧 含水量 (%) *</label>
+                <div className="flex items-center gap-1">
+                  {MOISTURE_PRESETS[category].map((val) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setMoisturePct(String(val))}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold transition ${
+                        Number(moisturePct) === val
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-white text-sky-700 border border-sky-200'
+                      }`}
+                    >
+                      {val}%
+                    </button>
+                  ))}
+                </div>
               </div>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                max={99}
+                required
+                value={moisturePct}
+                onChange={(e) => setMoisturePct(e.target.value)}
+                className="w-full rounded-xl border border-sky-200 bg-white px-3 py-2 text-sm font-bold text-sky-900 outline-none focus:border-sky-400"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-stone-600">
-                  粗蛋白 (%)
+                  粗蛋白 %（可选）
                 </label>
                 <input
                   type="number"
@@ -244,13 +206,13 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
                   max={99}
                   value={proteinPct}
                   onChange={(e) => setProteinPct(e.target.value)}
-                  placeholder="可选"
+                  placeholder="看包装保证值"
                   className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-orange-400 focus:bg-white"
                 />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-stone-600">
-                  粗脂肪 (%)
+                  粗脂肪 %（可选）
                 </label>
                 <input
                   type="number"
@@ -259,7 +221,7 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
                   max={99}
                   value={fatPct}
                   onChange={(e) => setFatPct(e.target.value)}
-                  placeholder="可选"
+                  placeholder="看包装保证值"
                   className="w-full rounded-2xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-orange-400 focus:bg-white"
                 />
               </div>
@@ -280,15 +242,50 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-stone-600">
-                主要成分 / 原料（可选）
+                主要成分 / 备注（可选）
               </label>
               <textarea
                 rows={2}
                 value={ingredients}
                 onChange={(e) => setIngredients(e.target.value)}
-                placeholder="拍照解析后自动填入，也可手动补充..."
+                placeholder="如：无谷鸡肉配方、含牛磺酸..."
                 className="w-full resize-none rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs outline-none focus:border-orange-400 focus:bg-white"
               />
+            </div>
+
+            {/* 可选留一张包装图当备忘，不跑 OCR */}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-stone-600">
+                包装参考图（可选，仅存档查看）
+              </label>
+              {labelPhotoUrl ? (
+                <div className="relative inline-block">
+                  <img
+                    src={labelPhotoUrl}
+                    alt="包装参考图"
+                    className="h-20 w-20 rounded-xl object-cover border border-stone-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLabelPhotoUrl(undefined)}
+                    className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-stone-900/80 text-white"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <label className="flex cursor-pointer items-center justify-center gap-1.5 rounded-2xl border border-dashed border-stone-300 bg-stone-50 py-2.5 text-xs font-medium text-stone-500">
+                  <Camera className="h-4 w-4" />
+                  <span>{uploadingPhoto ? '上传中...' : '选一张包装/配料表图留档（可选）'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={uploadingPhoto}
+                    onChange={handleOptionalPhoto}
+                    className="hidden"
+                  />
+                </label>
+              )}
             </div>
           </div>
 
@@ -310,7 +307,7 @@ export const FoodCatalogModal: React.FC<FoodCatalogModalProps> = ({
             )}
             <button
               type="submit"
-              disabled={scanning}
+              disabled={uploadingPhoto}
               className="flex-1 rounded-2xl bg-stone-900 py-3 text-sm font-bold text-white disabled:opacity-50 active:scale-[0.98]"
             >
               保存到食品库

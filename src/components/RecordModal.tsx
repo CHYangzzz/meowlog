@@ -180,13 +180,13 @@ export const RecordModal: React.FC<RecordModalProps> = ({
                     className="inline-flex items-center gap-0.5 rounded-full bg-orange-500 px-2.5 py-1 text-[11px] font-semibold text-white active:scale-95"
                   >
                     <Plus className="h-3 w-3" />
-                    <span>拍照录入新食品</span>
+                    <span>新增食品</span>
                   </button>
                 )}
               </div>
               {foodCatalog.length === 0 ? (
                 <p className="text-[11px] text-stone-500">
-                  点击右上角「拍照录入新食品」，拍下罐头/猫粮成分表后下次喂食就能一键带出含水量！
+                  点击右上角「新增食品」，录入常用罐头/猫粮含水量后，以后喂食点一下就能自动算饮水！
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">

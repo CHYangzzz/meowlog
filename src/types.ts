@@ -75,6 +75,8 @@ export interface SyncConfig {
 
 export interface AppState {
   version: number;
+  /** 标记是否为全新设备的初始示例数据；若为 true，首次云同步时直接采用云端真实数据而不把示例数据合并上去 */
+  isSeed?: boolean;
   activeCatId: string;
   cats: CatProfile[];
   recordTypes: RecordTypeDefinition[];

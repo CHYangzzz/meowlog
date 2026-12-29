@@ -64,6 +64,7 @@ export function loadState(): AppState {
     return {
       ...createInitialState(),
       ...parsed,
+      isSeed: parsed.isSeed ?? false,
       deletedRecordIds: parsed.deletedRecordIds ?? [],
       deletedCatIds: parsed.deletedCatIds ?? [],
       deletedTypeIds: parsed.deletedTypeIds ?? [],
@@ -254,7 +255,10 @@ export async function pullFromSupabase(config: SyncConfig): Promise<AppState | n
   if (!rows.length || !rows[0].data) return null;
   return {
     ...rows[0].data,
+    isSeed: false,
     deletedRecordIds: rows[0].data.deletedRecordIds ?? [],
+    deletedCatIds: rows[0].data.deletedCatIds ?? [],
+    deletedTypeIds: rows[0].data.deletedTypeIds ?? [],
     syncConfig: {
       ...config,
       lastSyncedAt: new Date().toISOString(),
@@ -262,16 +266,35 @@ export async function pullFromSupabase(config: SyncConfig): Promise<AppState | n
   };
 }
 
-/** 双向安全同步：先拉取 -> 按条合并 -> 上传合并结果 */
+function isPureDemoState(state: AppState): boolean {
+  if (state.isSeed) return true;
+  const onlyDemoCat = state.cats.length === 1 && state.cats[0].id === 'cat-niangao';
+  const onlyDemoRecs = state.records.every((r) => r.id.startsWith('rec-demo-'));
+  return onlyDemoCat && onlyDemoRecs && (state.deletedCatIds?.length ?? 0) === 0;
+}
+
+/** 双向安全同步：先拉取 -> 若本地仅是初始示例则直接采用云端真实数据，否则按条无冲突合并 -> 上传 */
 export async function syncWithSupabase(
   local: AppState,
   config: SyncConfig
 ): Promise<AppState> {
   const remote = await pullFromSupabase(config);
+  if (remote && isPureDemoState(local)) {
+    return {
+      ...remote,
+      isSeed: false,
+      syncConfig: {
+        ...config,
+        autoSync: config.autoSync ?? true,
+        lastSyncedAt: new Date().toISOString(),
+      },
+    };
+  }
   const merged = remote ? mergeAppStates(local, remote) : local;
-  await pushToSupabase(merged, config);
+  const finalized: AppState = { ...merged, isSeed: false };
+  await pushToSupabase(finalized, config);
   return {
-    ...merged,
+    ...finalized,
     syncConfig: {
       ...config,
       autoSync: config.autoSync ?? true,

@@ -241,6 +241,7 @@ export function App() {
       };
       return {
         ...prev,
+        isSeed: false,
         records: [next, ...prev.records],
       };
     });
@@ -268,6 +269,7 @@ export function App() {
     };
     setState((prev) => ({
       ...prev,
+      isSeed: false,
       records: [stamped, ...prev.records],
     }));
   };
@@ -276,6 +278,7 @@ export function App() {
     localDirtyRef.current = true;
     setState((prev) => ({
       ...prev,
+      isSeed: false,
       records: prev.records.filter((r) => r.id !== recordId),
       deletedRecordIds: [...(prev.deletedRecordIds ?? []), recordId].slice(-500),
     }));
@@ -291,6 +294,7 @@ export function App() {
         : [...prev.cats, stamped];
       return {
         ...prev,
+        isSeed: false,
         cats,
         activeCatId: stamped.id,
       };
@@ -305,6 +309,7 @@ export function App() {
       const removedIds = prev.records.filter((r) => r.catId === catId).map((r) => r.id);
       return {
         ...prev,
+        isSeed: false,
         cats,
         activeCatId: cats[0].id,
         records: prev.records.filter((r) => r.catId !== catId),

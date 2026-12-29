@@ -223,6 +223,7 @@ export function createInitialState(): AppState {
   const catId = 'cat-niangao';
   return {
     version: 1,
+    isSeed: true,
     activeCatId: catId,
     cats: [
       {

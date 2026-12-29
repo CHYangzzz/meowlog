@@ -5,13 +5,23 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 
 /**
  * 每次发布新功能只需在最顶部新增一条版本记录，
  * 你和家人下次打开 App 时就会自动收到更新公告弹窗。
  */
 export const CHANGELOG: ReleaseNote[] = [
+  {
+    version: '1.3.1',
+    date: '2026-12-29',
+    title: '彻底修复连续更新后 iPhone 样式缓存失效问题',
+    highlights: [
+      '🛡️ 将页面样式直接内联进主文档，并启用自动清理旧缓存机制，以后无论怎么频繁更新功能都不会再出现样式错乱或加载失效',
+      '🐱 修复新设备/网页端首次同步时把默认示例猫「年糕」重新合并回来的问题，现在新设备首次同步直接读取你们家的真实小猫数据',
+      '🎙️ 包含 v1.3.0 全部新功能：语音速记、口语中文数字识别、首页一键修改驱虫等周期频率',
+    ],
+  },
   {
     version: '1.3.0',
     date: '2026-12-29',

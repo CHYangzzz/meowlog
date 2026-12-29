@@ -359,8 +359,12 @@ export function App() {
         {/* 顶部栏：品牌名、云同步状态、多猫切换与档案入口 */}
         <header className="safe-top sticky top-0 z-30 bg-[#FAF8F5]/90 backdrop-blur-xl px-4 pb-3 border-b border-stone-200/60">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-base leading-none">🐾</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src="./apple-touch-icon.png"
+                alt="杨旺旺の喵"
+                className="h-7 w-7 rounded-xl object-cover shadow-xs ring-1 ring-orange-200/70 shrink-0"
+              />
               <h1 className="text-base font-extrabold tracking-tight text-stone-900 truncate">
                 杨旺旺の喵
               </h1>

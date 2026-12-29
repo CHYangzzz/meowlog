@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Film,
@@ -8,6 +8,8 @@ import {
   Plus,
   Radio,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { CatProfile, GrowthMoment, MomentMediaItem, SyncConfig } from '../types';
@@ -34,7 +36,11 @@ interface MomentsViewProps {
   onDeleteMoment: (momentId: string) => void;
 }
 
-/** 支持长按播放的苹果实况图卡片 */
+function hasRealThumb(item: MomentMediaItem): boolean {
+  return Boolean(item.url && !item.url.includes('apple-touch-icon'));
+}
+
+/** 支持视频真实首帧预览 & 长按播放苹果实况图的媒体卡片 */
 const LivePhotoCard: React.FC<{
   item: MomentMediaItem;
   onOpenLightbox: () => void;
@@ -63,9 +69,11 @@ const LivePhotoCard: React.FC<{
     }
   };
 
+  const useNativeVideoThumb = item.kind === 'video' && item.videoUrl && !hasRealThumb(item);
+
   return (
     <div
-      className="relative aspect-square overflow-hidden rounded-2xl bg-stone-100 select-none"
+      className="relative aspect-square overflow-hidden rounded-2xl bg-stone-900/10 select-none cursor-pointer"
       onPointerDown={item.kind === 'live' ? startLive : undefined}
       onPointerUp={item.kind === 'live' ? stopLive : undefined}
       onPointerLeave={item.kind === 'live' ? stopLive : undefined}
@@ -81,6 +89,14 @@ const LivePhotoCard: React.FC<{
           loop
           className="h-full w-full object-cover"
         />
+      ) : useNativeVideoThumb ? (
+        <video
+          src={`${item.videoUrl}#t=0.001`}
+          preload="metadata"
+          muted
+          playsInline
+          className="h-full w-full object-cover pointer-events-none bg-stone-900"
+        />
       ) : (
         <img src={item.url} alt="成长瞬间" className="h-full w-full object-cover" />
       )}
@@ -93,11 +109,107 @@ const LivePhotoCard: React.FC<{
       )}
 
       {item.kind === 'video' && (
-        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/15">
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-stone-900 shadow-md">
             <Play className="h-5 w-5 fill-stone-900 ml-0.5" />
           </span>
         </span>
+      )}
+    </div>
+  );
+};
+
+/** 全屏查看弹窗：点开即刻自动播放（若 iOS 拦截有声自播，自动切静音秒开播并展示一键开声按钮） */
+const LightboxMediaViewer: React.FC<{
+  item: MomentMediaItem;
+  onClose: () => void;
+}> = ({ item, onClose }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [mutedFallback, setMutedFallback] = useState(false);
+
+  const attemptAutoPlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = false;
+    const p = v.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {
+        // iOS Safari 策略限制有声自动播放时，立即切静音开播保证点开即动
+        v.muted = true;
+        setMutedFallback(true);
+        v.play().catch(() => undefined);
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!item.videoUrl) return;
+    setMutedFallback(false);
+    const t = window.setTimeout(attemptAutoPlay, 30);
+    return () => window.clearTimeout(t);
+  }, [item.id, item.videoUrl]);
+
+  const handleToggleMute = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMutedFallback(v.muted);
+    if (v.paused) v.play().catch(() => undefined);
+  };
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/92 p-4"
+    >
+      <button
+        type="button"
+        onClick={onClose}
+        className="absolute right-4 top-6 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white"
+      >
+        <X className="h-5 w-5" />
+      </button>
+
+      <div onClick={(e) => e.stopPropagation()} className="relative max-w-full max-h-[82vh]">
+        {item.videoUrl ? (
+          <video
+            ref={videoRef}
+            src={item.videoUrl}
+            poster={hasRealThumb(item) ? item.url : undefined}
+            controls
+            autoPlay
+            playsInline
+            preload="auto"
+            loop={item.kind === 'live'}
+            onLoadedData={attemptAutoPlay}
+            className="max-h-[78vh] max-w-full rounded-2xl bg-black"
+          />
+        ) : (
+          <img
+            src={item.url}
+            alt="放大预览"
+            className="max-h-[82vh] max-w-full rounded-2xl object-contain"
+          />
+        )}
+      </div>
+
+      {item.videoUrl && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="mt-3 flex items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs active:scale-95"
+          >
+            {mutedFallback ? <VolumeX className="h-3.5 w-3.5 text-amber-300" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-300" />}
+            <span>{mutedFallback ? '点此开启声音' : '声音已开启'}</span>
+          </button>
+          {item.kind === 'live' && (
+            <span className="text-xs text-white/70">✨ LIVE 实况循环中</span>
+          )}
+        </div>
       )}
     </div>
   );
@@ -201,7 +313,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
               {
                 id: item.id,
                 kind: 'video',
-                url: res.thumbUrl || './apple-touch-icon.png',
+                url: res.thumbUrl || '',
                 videoUrl: res.videoUrl,
               },
             ]);
@@ -273,7 +385,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
           {
             id,
             kind: 'video',
-            url: res.thumbUrl || './apple-touch-icon.png',
+            url: res.thumbUrl || '',
             videoUrl: res.videoUrl,
           },
         ]);
@@ -317,6 +429,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (uploading) return;
+    if (uploadTasks.some((t) => t.error)) {
+      setUploadMsg('有文件上传失败（标红卡片），请先点「移除」或重新选择后再发布');
+      return;
+    }
     if (!caption.trim() && media.length === 0) {
       setUploadMsg('请至少上传一张照片/视频，或者写一句成长文案');
       return;
@@ -560,8 +677,18 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                 {(media.length > 0 || uploadTasks.length > 0) && (
                   <div className="grid grid-cols-3 gap-2 pt-1">
                     {media.map((item) => (
-                      <div key={item.id} className="relative aspect-square rounded-2xl overflow-hidden border border-stone-200">
-                        <img src={item.url} alt="待发布" className="h-full w-full object-cover" />
+                      <div key={item.id} className="relative aspect-square rounded-2xl overflow-hidden border border-stone-200 bg-stone-900/10">
+                        {item.kind === 'video' && item.videoUrl && !hasRealThumb(item) ? (
+                          <video
+                            src={`${item.videoUrl}#t=0.001`}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            className="h-full w-full object-cover pointer-events-none bg-stone-900"
+                          />
+                        ) : (
+                          <img src={item.url} alt="待发布" className="h-full w-full object-cover" />
+                        )}
                         {item.kind !== 'photo' && (
                           <span className="absolute left-1.5 bottom-1.5 rounded-full bg-black/60 px-1.5 py-0.5 text-[9px] font-bold text-white">
                             {item.kind === 'live' ? 'LIVE' : '视频'}
@@ -663,40 +790,10 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
 
       {/* 大图 / 视频 / 实况全屏查看 */}
       {lightboxItem && (
-        <div
-          onClick={() => setLightboxItem(null)}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/90 p-4"
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxItem(null)}
-            className="absolute right-4 top-6 flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
-          <div onClick={(e) => e.stopPropagation()} className="max-w-full max-h-[82vh]">
-            {lightboxItem.videoUrl ? (
-              <video
-                src={lightboxItem.videoUrl}
-                poster={lightboxItem.url}
-                controls
-                autoPlay
-                playsInline
-                loop={lightboxItem.kind === 'live'}
-                className="max-h-[80vh] max-w-full rounded-2xl"
-              />
-            ) : (
-              <img
-                src={lightboxItem.url}
-                alt="放大预览"
-                className="max-h-[82vh] max-w-full rounded-2xl object-contain"
-              />
-            )}
-          </div>
-          {lightboxItem.kind === 'live' && (
-            <p className="mt-3 text-xs text-white/75">✨ LIVE 实况动态播放中</p>
-          )}
-        </div>
+        <LightboxMediaViewer
+          item={lightboxItem}
+          onClose={() => setLightboxItem(null)}
+        />
       )}
     </div>
   );

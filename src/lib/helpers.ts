@@ -177,26 +177,39 @@ export function generateVetReport(
   return lines.join('\n');
 }
 
-/** 压缩拍照图片为小体积 DataURL，适合本地存储 */
+/** 压缩拍照图片为小体积 DataURL（使用 ObjectURL 降低 iPhone 48MP 大图内存占用） */
 export function compressImageFile(file: File, maxDim = 720): Promise<string> {
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('读取图片失败'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('解析图片失败'));
-      img.onload = () => {
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('Canvas 不可用'));
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
-      };
-      img.src = String(reader.result);
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    const cleanup = () => URL.revokeObjectURL(objectUrl);
+
+    img.onerror = () => {
+      cleanup();
+      reject(new Error('解析图片失败'));
     };
-    reader.readAsDataURL(file);
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const scale = Math.min(1, maxDim / Math.max(w, h, 1));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(w * scale));
+        canvas.height = Math.max(1, Math.round(h * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          cleanup();
+          return reject(new Error('Canvas 不可用'));
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const out = canvas.toDataURL('image/jpeg', 0.78);
+        cleanup();
+        resolve(out);
+      } catch (err) {
+        cleanup();
+        reject(err instanceof Error ? err : new Error('压缩图片失败'));
+      }
+    };
+    img.src = objectUrl;
   });
 }

@@ -121,32 +121,50 @@ export interface UploadedPhotoResult {
 }
 
 /**
- * 上传照片（自动压缩并优先上传至 Supabase Storage；
- * 若 Storage 桶尚未开通，优雅降级为压缩后的内联图片以保证立即可用）
+ * 上传照片（优先压缩为高清 JPEG 上传至 Supabase Storage；
+ * 若碰到 iPhone HEIC 或大图导致 Canvas 压缩失败，直接兜底上传原图，绝不丢照片）
  */
 export async function uploadGrowthPhoto(
   file: File,
   config?: SyncConfig,
   onProgress?: (pct: number) => void
 ): Promise<UploadedPhotoResult> {
-  onProgress?.(15);
-  const compressedDataUrl = await compressImageFile(file, 1080);
-  onProgress?.(35);
+  onProgress?.(10);
+
+  let compressedDataUrl: string | null = null;
+  try {
+    compressedDataUrl = await compressImageFile(file, 1080);
+    onProgress?.(35);
+  } catch {
+    compressedDataUrl = null;
+  }
 
   if (config?.supabaseUrl && config?.supabaseAnonKey) {
     try {
-      const blob = dataUrlToBlob(compressedDataUrl);
-      const url = await uploadBlobToSupabase(blob, 'jpg', config, (p) =>
+      const blob = compressedDataUrl ? dataUrlToBlob(compressedDataUrl) : file;
+      const rawExt = file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const ext = compressedDataUrl
+        ? 'jpg'
+        : ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'gif'].includes(rawExt)
+        ? rawExt
+        : 'jpg';
+      const url = await uploadBlobToSupabase(blob, ext, config, (p) =>
         onProgress?.(35 + Math.round(p * 0.65))
       );
       return { url, storedInCloud: true };
     } catch {
-      const compact = await compressImageFile(file, 720);
-      onProgress?.(100);
-      return { url: compact, storedInCloud: false };
+      if (compressedDataUrl) {
+        const compact = await compressImageFile(file, 720).catch(() => compressedDataUrl!);
+        onProgress?.(100);
+        return { url: compact, storedInCloud: false };
+      }
+      throw new Error(`照片「${file.name}」上传失败，请重试`);
     }
   }
 
+  if (!compressedDataUrl) {
+    throw new Error(`照片「${file.name}」格式暂不支持本地离线预览，请联网后上传`);
+  }
   onProgress?.(100);
   return { url: compressedDataUrl, storedInCloud: false };
 }

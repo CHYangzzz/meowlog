@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { CatProfile } from '../types';
+import { GenderIcon } from './GenderIcon';
 
 const CAT_EMOJIS = ['🐱', '🐈', '🐈‍⬛', '🦁', '🐯', '🐾', '🧡', '🤍'];
 
@@ -119,7 +120,7 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
                     : 'border-stone-200 bg-stone-50 text-stone-600'
                 }`}
               >
-                <span className="leading-none">♂</span>
+                <GenderIcon gender="boy" className="h-3.5 w-3.5 shrink-0" />
                 <span>弟弟(公)</span>
               </button>
               <button
@@ -131,7 +132,7 @@ export const CatProfileModal: React.FC<CatProfileModalProps> = ({
                     : 'border-stone-200 bg-stone-50 text-stone-600'
                 }`}
               >
-                <span className="leading-none">♀</span>
+                <GenderIcon gender="girl" className="h-3.5 w-3.5 shrink-0" />
                 <span>妹妹(母)</span>
               </button>
               <button

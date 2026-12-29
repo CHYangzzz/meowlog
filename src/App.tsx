@@ -41,6 +41,7 @@ import { RecordModal } from './components/RecordModal';
 import { CatProfileModal } from './components/CatProfileModal';
 import { CustomTypeModal } from './components/CustomTypeModal';
 import { ChangelogModal } from './components/ChangelogModal';
+import { GenderIcon } from './components/GenderIcon';
 
 type TabKey = 'home' | 'timeline' | 'moments' | 'stats' | 'customize';
 
@@ -522,13 +523,13 @@ export function App() {
           <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-500 px-1 flex-wrap">
             {activeCat.gender && (
               <span
-                className={`inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold leading-none ${
+                className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold leading-none ${
                   activeCat.gender === 'boy'
                     ? 'bg-sky-100/90 text-sky-700'
                     : 'bg-pink-100/90 text-pink-600'
                 }`}
               >
-                <span>{activeCat.gender === 'boy' ? '♂' : '♀'}</span>
+                <GenderIcon gender={activeCat.gender} className="h-3 w-3 shrink-0" />
                 <span>
                   {activeCat.gender === 'boy' ? '弟弟' : '妹妹'}
                   {activeCat.neutered ? ' · 已绝育' : ''}

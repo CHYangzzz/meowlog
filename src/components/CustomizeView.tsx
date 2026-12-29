@@ -1,26 +1,38 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  Check,
   Cloud,
   Download,
   Pencil,
   Plus,
   Puzzle,
+  RefreshCw,
   RotateCcw,
+  Share2,
+  Sparkles,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { AppState, RecordTypeDefinition, SyncConfig } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
+import { APP_VERSION } from '../lib/changelog';
 import {
+  buildFamilyInviteUrl,
   exportStateJson,
   parseImportedState,
-  pullFromSupabase,
-  pushToSupabase,
+  syncWithSupabase,
 } from '../lib/storage';
 import { PLUGIN_REGISTRY } from '../plugins/registry';
 
 interface CustomizeViewProps {
   state: AppState;
+  memberName: string;
+  notificationPermission: NotificationPermission | 'unsupported';
+  onChangeMemberName: (name: string) => void;
+  onRequestNotification: () => void;
+  onOpenChangelog: () => void;
   onCreateType: () => void;
   onEditType: (type: RecordTypeDefinition) => void;
   onToggleTypeEnabled: (typeId: string) => void;
@@ -33,6 +45,11 @@ interface CustomizeViewProps {
 
 export const CustomizeView: React.FC<CustomizeViewProps> = ({
   state,
+  memberName,
+  notificationPermission,
+  onChangeMemberName,
+  onRequestNotification,
+  onOpenChangelog,
   onCreateType,
   onEditType,
   onToggleTypeEnabled,
@@ -43,12 +60,21 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
   onUpdateSyncConfig,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [showCloud, setShowCloud] = useState(false);
+  const [showCloud, setShowCloud] = useState(Boolean(state.syncConfig?.supabaseUrl));
   const [supabaseUrl, setSupabaseUrl] = useState(state.syncConfig?.supabaseUrl ?? '');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState(state.syncConfig?.supabaseAnonKey ?? '');
-  const [syncKey, setSyncKey] = useState(state.syncConfig?.syncKey ?? 'my-cat-family');
+  const [syncKey, setSyncKey] = useState(state.syncConfig?.syncKey ?? 'yangwangwang-family');
+  const [autoSync, setAutoSync] = useState(state.syncConfig?.autoSync ?? true);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [inviteCopied, setInviteCopied] = useState(false);
+
+  useEffect(() => {
+    if (state.syncConfig?.supabaseUrl) setSupabaseUrl(state.syncConfig.supabaseUrl);
+    if (state.syncConfig?.supabaseAnonKey) setSupabaseAnonKey(state.syncConfig.supabaseAnonKey);
+    if (state.syncConfig?.syncKey) setSyncKey(state.syncConfig.syncKey);
+    if (state.syncConfig?.autoSync !== undefined) setAutoSync(state.syncConfig.autoSync);
+  }, [state.syncConfig]);
 
   const handleExport = () => {
     const json = exportStateJson(state);
@@ -56,7 +82,7 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `meowlog-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `yangwangwang-cat-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -80,57 +106,238 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
 
   const saveCloudConfig = (): SyncConfig | null => {
     if (!supabaseUrl.trim() || !supabaseAnonKey.trim() || !syncKey.trim()) {
-      setSyncMsg('请先填写 Supabase URL、Anon Key 和同步口令');
+      setSyncMsg('请先填写 Supabase URL、Anon Key 和家庭口令');
       return null;
     }
     const cfg: SyncConfig = {
       supabaseUrl: supabaseUrl.trim(),
       supabaseAnonKey: supabaseAnonKey.trim(),
       syncKey: syncKey.trim(),
+      autoSync,
       lastSyncedAt: state.syncConfig?.lastSyncedAt,
     };
     onUpdateSyncConfig(cfg);
     return cfg;
   };
 
-  const handleCloudPush = async () => {
+  const handleBidirectionalSync = async () => {
     const cfg = saveCloudConfig();
     if (!cfg) return;
     setSyncBusy(true);
     setSyncMsg(null);
     try {
-      await pushToSupabase(state, cfg);
-      onUpdateSyncConfig({ ...cfg, lastSyncedAt: new Date().toISOString() });
-      setSyncMsg('已成功上传到 Supabase 云端！');
+      const merged = await syncWithSupabase(state, cfg);
+      onImportState(merged);
+      setSyncMsg('双向智能合并同步成功！你和家人的记录已自动对齐。');
     } catch (err) {
-      setSyncMsg(err instanceof Error ? err.message : '上传失败');
+      setSyncMsg(err instanceof Error ? err.message : '同步失败');
     } finally {
       setSyncBusy(false);
     }
   };
 
-  const handleCloudPull = async () => {
+  const handleCopyInviteLink = async () => {
     const cfg = saveCloudConfig();
     if (!cfg) return;
-    setSyncBusy(true);
-    setSyncMsg(null);
+    const url = buildFamilyInviteUrl(cfg);
     try {
-      const remote = await pullFromSupabase(cfg);
-      if (!remote) {
-        setSyncMsg('云端暂无该口令对应的数据');
-      } else {
-        onImportState(remote);
-        setSyncMsg('已从云端拉取最新记录！');
-      }
-    } catch (err) {
-      setSyncMsg(err instanceof Error ? err.message : '拉取失败');
-    } finally {
-      setSyncBusy(false);
+      await navigator.clipboard.writeText(url);
+      setInviteCopied(true);
+      setSyncMsg('已复制家人邀请链接！发给家人点开即可自动接入同一个家庭账本。');
+      setTimeout(() => setInviteCopied(false), 2500);
+    } catch {
+      prompt('复制下方链接发给家人即可一键加入：', url);
     }
   };
 
   return (
     <div className="space-y-4 pb-6">
+      {/* 0. 家庭协作身份 & 邀请 */}
+      <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Users className="h-4 w-4 text-orange-500" />
+            <div>
+              <h3 className="text-sm font-bold text-stone-800">家人协作设置</h3>
+              <p className="text-[11px] text-stone-400">
+                设置你的称呼，打卡时自动标记是谁喂的粮、换的水
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={memberName}
+            onChange={(e) => onChangeMemberName(e.target.value)}
+            placeholder="你的称呼（如：旺旺、妈妈、爸爸）"
+            className="flex-1 rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2 text-sm text-stone-800 outline-none focus:border-orange-400 focus:bg-white"
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowCloud((v) => !v)}
+          className="flex w-full items-center justify-between rounded-2xl bg-sky-50/80 border border-sky-100 px-3.5 py-2.5 text-left"
+        >
+          <div className="flex items-center gap-2">
+            <Cloud className="h-4 w-4 text-sky-500" />
+            <div>
+              <div className="text-xs font-bold text-stone-800">
+                {state.syncConfig?.supabaseUrl ? '家庭云同步已配置' : '配置家庭多端自动同步（Supabase）'}
+              </div>
+              <div className="text-[11px] text-stone-500">
+                {state.syncConfig?.lastSyncedAt
+                  ? `上次同步：${new Date(state.syncConfig.lastSyncedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
+                  : '一人配好后生成邀请链接，家人点一下直接共享记录'}
+              </div>
+            </div>
+          </div>
+          <span className="text-xs font-semibold text-sky-600">{showCloud ? '收起' : '展开'}</span>
+        </button>
+
+        {showCloud && (
+          <div className="space-y-2.5 border-t border-stone-100 pt-3">
+            <input
+              type="url"
+              value={supabaseUrl}
+              onChange={(e) => setSupabaseUrl(e.target.value)}
+              placeholder="Supabase Project URL (https://xxx.supabase.co)"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <input
+              type="password"
+              value={supabaseAnonKey}
+              onChange={(e) => setSupabaseAnonKey(e.target.value)}
+              placeholder="Supabase Anon Public Key"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <input
+              type="text"
+              value={syncKey}
+              onChange={(e) => setSyncKey(e.target.value)}
+              placeholder="家庭口令（同一口令的家人共享数据）"
+              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const nextAuto = !autoSync;
+                setAutoSync(nextAuto);
+                if (supabaseUrl.trim() && supabaseAnonKey.trim() && syncKey.trim()) {
+                  onUpdateSyncConfig({
+                    supabaseUrl: supabaseUrl.trim(),
+                    supabaseAnonKey: supabaseAnonKey.trim(),
+                    syncKey: syncKey.trim(),
+                    autoSync: nextAuto,
+                    lastSyncedAt: state.syncConfig?.lastSyncedAt,
+                  });
+                }
+              }}
+              className="flex w-full items-center justify-between rounded-xl bg-stone-50 px-3 py-2 text-xs font-medium text-stone-700"
+            >
+              <span>打开 App & 每次打卡自动同步</span>
+              <span
+                className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                  autoSync ? 'bg-sky-500 justify-end' : 'bg-stone-300 justify-start'
+                }`}
+              >
+                <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+              </span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={handleBidirectionalSync}
+                className="flex items-center justify-center gap-1 rounded-xl bg-sky-500 py-2 text-xs font-semibold text-white disabled:opacity-50 active:scale-95"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? 'animate-spin' : ''}`} />
+                <span>立即合并同步</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyInviteLink}
+                className="flex items-center justify-center gap-1 rounded-xl border border-sky-200 bg-sky-50 py-2 text-xs font-semibold text-sky-700 active:scale-95"
+              >
+                {inviteCopied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Share2 className="h-3.5 w-3.5" />}
+                <span>{inviteCopied ? '已复制链接' : '复制家人邀请链接'}</span>
+              </button>
+            </div>
+            {syncMsg && <p className="text-xs text-stone-600">{syncMsg}</p>}
+          </div>
+        )}
+      </div>
+
+      {/* 0.5 更新公告 & 系统通知 & 图标定制 */}
+      <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-amber-500" />
+            <div>
+              <h3 className="text-sm font-bold text-stone-800">更新公告与通知 (v{APP_VERSION})</h3>
+              <p className="text-[11px] text-stone-400">
+                上线新功能时自动向你和家人弹出更新公告
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenChangelog}
+            className="rounded-xl bg-stone-100 px-3 py-1.5 text-xs font-semibold text-stone-700 active:scale-95"
+          >
+            查看公告
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl bg-stone-50 px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-sky-500" />
+            <div>
+              <div className="text-xs font-semibold text-stone-800">系统通知提醒</div>
+              <div className="text-[11px] text-stone-400">
+                {notificationPermission === 'granted'
+                  ? '已开启 · 新版本与到期提醒可发送系统通知'
+                  : notificationPermission === 'denied'
+                  ? '已被系统拦截 · 请在 iPhone 设置 → 通知里开启'
+                  : notificationPermission === 'unsupported'
+                  ? '请先添加到 iPhone 主屏幕后再开启通知'
+                  : '点右侧开启更新公告与周期提醒通知'}
+              </div>
+            </div>
+          </div>
+          {notificationPermission === 'default' && (
+            <button
+              type="button"
+              onClick={onRequestNotification}
+              className="shrink-0 rounded-xl bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
+            >
+              开启
+            </button>
+          )}
+          {notificationPermission === 'granted' && (
+            <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+              已开启
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 rounded-2xl bg-orange-50/60 border border-orange-100 px-3 py-2.5">
+          <img
+            src="./apple-touch-icon.png"
+            alt="App 图标"
+            className="h-11 w-11 rounded-xl shadow-xs shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-stone-800">自定义桌面 App 图标</div>
+            <div className="text-[11px] text-stone-500">
+              把你家小猫照片替换 <code className="rounded bg-white px-1">public/apple-touch-icon.png</code> 即可换图标
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* 1. 自定义记录项管理 */}
       <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs">
         <div className="flex items-center justify-between mb-3">
@@ -259,72 +466,7 @@ export const CustomizeView: React.FC<CustomizeViewProps> = ({
         </div>
       </div>
 
-      {/* 3. 可选 Supabase 多端云同步 */}
-      <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs">
-        <button
-          type="button"
-          onClick={() => setShowCloud((v) => !v)}
-          className="flex w-full items-center justify-between"
-        >
-          <div className="flex items-center gap-2 text-left">
-            <Cloud className="h-4 w-4 text-sky-500" />
-            <div>
-              <h3 className="text-sm font-bold text-stone-800">多端云同步（Supabase · 可选）</h3>
-              <p className="text-[11px] text-stone-400">
-                默认全本地存储；填写 Supabase 后支持多手机/家人同步
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-medium text-sky-600">{showCloud ? '收起' : '配置'}</span>
-        </button>
-
-        {showCloud && (
-          <div className="mt-3 space-y-2.5 border-t border-stone-100 pt-3">
-            <input
-              type="url"
-              value={supabaseUrl}
-              onChange={(e) => setSupabaseUrl(e.target.value)}
-              placeholder="Supabase Project URL (https://xxx.supabase.co)"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
-            />
-            <input
-              type="password"
-              value={supabaseAnonKey}
-              onChange={(e) => setSupabaseAnonKey(e.target.value)}
-              placeholder="Supabase Anon Public Key"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
-            />
-            <input
-              type="text"
-              value={syncKey}
-              onChange={(e) => setSyncKey(e.target.value)}
-              placeholder="家庭同步口令（例如 niangao-2026）"
-              className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs outline-none focus:border-sky-400 focus:bg-white"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={syncBusy}
-                onClick={handleCloudPush}
-                className="rounded-xl bg-sky-500 py-2 text-xs font-semibold text-white disabled:opacity-50"
-              >
-                上传到云端
-              </button>
-              <button
-                type="button"
-                disabled={syncBusy}
-                onClick={handleCloudPull}
-                className="rounded-xl border border-sky-200 bg-sky-50 py-2 text-xs font-semibold text-sky-700 disabled:opacity-50"
-              >
-                从云端拉取
-              </button>
-            </div>
-            {syncMsg && <p className="text-xs text-stone-600">{syncMsg}</p>}
-          </div>
-        )}
-      </div>
-
-      {/* 4. 数据备份与导入 */}
+      {/* 3. 数据备份与导入 */}
       <div className="rounded-3xl bg-white border border-stone-100 p-4 shadow-xs">
         <h3 className="text-sm font-bold text-stone-800 mb-3">数据备份与恢复</h3>
         <div className="grid grid-cols-3 gap-2">

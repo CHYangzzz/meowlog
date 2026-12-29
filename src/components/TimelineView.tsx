@@ -142,6 +142,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                               {type?.name ?? rec.typeId}
                             </span>
                             <div className="flex items-center gap-1.5">
+                              {rec.createdBy && (
+                                <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-500">
+                                  {rec.createdBy}
+                                </span>
+                              )}
                               <span className="text-[11px] text-stone-400">
                                 {formatTime(rec.timestamp)}
                               </span>

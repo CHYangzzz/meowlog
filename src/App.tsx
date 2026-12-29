@@ -1,9 +1,29 @@
-import React, { useEffect, useState } from 'react';
-import { BarChart3, Clock, Home, Plus, Settings2, SlidersHorizontal } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BarChart3,
+  Clock,
+  Cloud,
+  Home,
+  Plus,
+  RefreshCw,
+  Settings2,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react';
 import { AppState, CatProfile, CatRecord, RecordTypeDefinition, SyncConfig } from './types';
 import { createInitialState } from './lib/defaults';
+import { APP_VERSION, CHANGELOG, hasUnseenUpdate } from './lib/changelog';
 import { getCatAgeLabel } from './lib/helpers';
-import { loadState, saveState } from './lib/storage';
+import {
+  consumeFamilyInviteFromUrl,
+  loadMemberName,
+  loadSeenVersion,
+  loadState,
+  saveMemberName,
+  saveSeenVersion,
+  saveState,
+  syncWithSupabase,
+} from './lib/storage';
 import { HomeView } from './components/HomeView';
 import { TimelineView } from './components/TimelineView';
 import { StatsView } from './components/StatsView';
@@ -11,12 +31,26 @@ import { CustomizeView } from './components/CustomizeView';
 import { RecordModal } from './components/RecordModal';
 import { CatProfileModal } from './components/CatProfileModal';
 import { CustomTypeModal } from './components/CustomTypeModal';
+import { ChangelogModal } from './components/ChangelogModal';
 
 type TabKey = 'home' | 'timeline' | 'stats' | 'customize';
 
+function getNotificationPermission(): NotificationPermission | 'unsupported' {
+  if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+  return Notification.permission;
+}
+
 export function App() {
-  const [state, setState] = useState<AppState>(() => loadState());
+  const [state, setState] = useState<AppState>(() => {
+    const base = loadState();
+    const invite = consumeFamilyInviteFromUrl();
+    if (invite) {
+      return { ...base, syncConfig: invite };
+    }
+    return base;
+  });
   const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [memberName, setMemberName] = useState<string>(() => loadMemberName());
 
   const [recordModalType, setRecordModalType] = useState<RecordTypeDefinition | null>(null);
   const [editingRecord, setEditingRecord] = useState<CatRecord | null>(null);
@@ -27,9 +61,128 @@ export function App() {
   const [typeModalOpen, setTypeModalOpen] = useState(false);
   const [editingType, setEditingType] = useState<RecordTypeDefinition | null>(null);
 
+  const [changelogOpen, setChangelogOpen] = useState<boolean>(() =>
+    hasUnseenUpdate(loadSeenVersion())
+  );
+  const [isFirstSeenRelease, setIsFirstSeenRelease] = useState<boolean>(() =>
+    hasUnseenUpdate(loadSeenVersion())
+  );
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermission()
+  );
+
+  const [syncState, setSyncState] = useState<'idle' | 'syncing' | 'ok' | 'error'>('idle');
+  const stateRef = useRef(state);
+  const syncingRef = useRef(false);
+  const localDirtyRef = useRef(false);
+
+  stateRef.current = state;
+
   useEffect(() => {
     saveState(state);
   }, [state]);
+
+  // 如果检测到新版本且已授予通知权限，推送一条本地更新通知
+  useEffect(() => {
+    if (isFirstSeenRelease && notifPerm === 'granted' && 'Notification' in window) {
+      try {
+        new Notification(`杨旺旺の喵 已更新至 v${APP_VERSION}`, {
+          body: CHANGELOG[0]?.title ?? '点击查看最新功能说明',
+          icon: './apple-touch-icon.png',
+        });
+      } catch {
+        // ignore iOS foreground notification constraints
+      }
+    }
+  }, [isFirstSeenRelease, notifPerm]);
+
+  const handleCloseChangelog = () => {
+    saveSeenVersion(APP_VERSION);
+    setChangelogOpen(false);
+    setIsFirstSeenRelease(false);
+  };
+
+  const handleRequestNotification = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setNotifPerm('unsupported');
+      return;
+    }
+    try {
+      const result = await Notification.requestPermission();
+      setNotifPerm(result);
+      if (result === 'granted') {
+        new Notification('杨旺旺の喵 · 通知已开启', {
+          body: '之后发布新版本更新公告或提醒时将第一时间通知你 🐾',
+          icon: './apple-touch-icon.png',
+        });
+      }
+    } catch {
+      setNotifPerm(getNotificationPermission());
+    }
+  };
+
+  const handleChangeMemberName = (name: string) => {
+    setMemberName(name);
+    saveMemberName(name);
+  };
+
+  const runCloudSync = useCallback(async () => {
+    const current = stateRef.current;
+    const cfg = current.syncConfig;
+    if (!cfg?.supabaseUrl || !cfg?.supabaseAnonKey || !cfg?.syncKey) return;
+    if (syncingRef.current) return;
+    syncingRef.current = true;
+    setSyncState('syncing');
+    try {
+      const merged = await syncWithSupabase(current, cfg);
+      localDirtyRef.current = false;
+      setState(merged);
+      setSyncState('ok');
+    } catch {
+      setSyncState('error');
+    } finally {
+      syncingRef.current = false;
+    }
+  }, []);
+
+  // 启动、切回前台、以及每 15 秒自动同步家庭数据
+  useEffect(() => {
+    const cfg = state.syncConfig;
+    if (!cfg?.supabaseUrl || cfg.autoSync === false) return;
+
+    runCloudSync();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        runCloudSync();
+      }
+    }, 15000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') runCloudSync();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [
+    state.syncConfig?.supabaseUrl,
+    state.syncConfig?.supabaseAnonKey,
+    state.syncConfig?.syncKey,
+    state.syncConfig?.autoSync,
+    runCloudSync,
+  ]);
+
+  // 本地增删改后自动防抖上传合并
+  useEffect(() => {
+    const cfg = state.syncConfig;
+    if (!localDirtyRef.current || !cfg?.supabaseUrl || cfg.autoSync === false) return;
+    const t = window.setTimeout(() => {
+      runCloudSync();
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [state.records, state.cats, state.recordTypes, state.deletedRecordIds, state.syncConfig, runCloudSync]);
 
   const activeCat =
     state.cats.find((c) => c.id === state.activeCatId) ?? state.cats[0];
@@ -44,6 +197,9 @@ export function App() {
     photoDataUrl?: string;
     existingId?: string;
   }) => {
+    localDirtyRef.current = true;
+    const nowIso = new Date().toISOString();
+    const author = memberName.trim() || undefined;
     setState((prev) => {
       if (data.existingId) {
         return {
@@ -56,6 +212,8 @@ export function App() {
                   payload: data.payload,
                   note: data.note,
                   photoDataUrl: data.photoDataUrl,
+                  createdBy: r.createdBy ?? author,
+                  updatedAt: nowIso,
                 }
               : r
           ),
@@ -69,6 +227,8 @@ export function App() {
         payload: data.payload,
         note: data.note,
         photoDataUrl: data.photoDataUrl,
+        createdBy: author,
+        updatedAt: nowIso,
       };
       return {
         ...prev,
@@ -91,20 +251,29 @@ export function App() {
   };
 
   const handleAddParsedRecord = (record: CatRecord) => {
+    localDirtyRef.current = true;
+    const stamped: CatRecord = {
+      ...record,
+      createdBy: memberName.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    };
     setState((prev) => ({
       ...prev,
-      records: [record, ...prev.records],
+      records: [stamped, ...prev.records],
     }));
   };
 
   const handleDeleteRecord = (recordId: string) => {
+    localDirtyRef.current = true;
     setState((prev) => ({
       ...prev,
       records: prev.records.filter((r) => r.id !== recordId),
+      deletedRecordIds: [...(prev.deletedRecordIds ?? []), recordId].slice(-500),
     }));
   };
 
   const handleSaveCat = (cat: CatProfile) => {
+    localDirtyRef.current = true;
     setState((prev) => {
       const exists = prev.cats.some((c) => c.id === cat.id);
       const cats = exists
@@ -119,19 +288,23 @@ export function App() {
   };
 
   const handleDeleteCat = (catId: string) => {
+    localDirtyRef.current = true;
     setState((prev) => {
       const cats = prev.cats.filter((c) => c.id !== catId);
       if (cats.length === 0) return prev;
+      const removedIds = prev.records.filter((r) => r.catId === catId).map((r) => r.id);
       return {
         ...prev,
         cats,
         activeCatId: cats[0].id,
         records: prev.records.filter((r) => r.catId !== catId),
+        deletedRecordIds: [...(prev.deletedRecordIds ?? []), ...removedIds].slice(-500),
       };
     });
   };
 
   const handleSaveType = (type: RecordTypeDefinition) => {
+    localDirtyRef.current = true;
     setState((prev) => {
       const exists = prev.recordTypes.some((t) => t.id === type.id);
       return {
@@ -144,6 +317,7 @@ export function App() {
   };
 
   const handleToggleTypeEnabled = (typeId: string) => {
+    localDirtyRef.current = true;
     setState((prev) => ({
       ...prev,
       recordTypes: prev.recordTypes.map((t) =>
@@ -153,6 +327,7 @@ export function App() {
   };
 
   const handleDeleteType = (typeId: string) => {
+    localDirtyRef.current = true;
     setState((prev) => ({
       ...prev,
       recordTypes: prev.recordTypes.filter((t) => t.id !== typeId),
@@ -175,62 +350,104 @@ export function App() {
     setState((prev) => ({ ...prev, syncConfig: config }));
   };
 
+  const hasCloud = Boolean(state.syncConfig?.supabaseUrl);
+
   return (
     <div className="h-[100dvh] overflow-hidden bg-stone-100/80 sm:py-5 flex items-center justify-center">
       {/* 桌面端自动呈 iPhone 尺寸卡片，手机端全屏贴边 */}
       <div className="relative flex h-full sm:h-[844px] sm:max-h-[calc(100vh-2.5rem)] w-full max-w-[430px] flex-col bg-[#FAF8F5] sm:rounded-[40px] sm:shadow-2xl sm:border sm:border-stone-200/80 overflow-hidden">
-        {/* 顶部栏：品牌名、多猫切换与档案入口 */}
+        {/* 顶部栏：品牌名、云同步状态、多猫切换与档案入口 */}
         <header className="safe-top sticky top-0 z-30 bg-[#FAF8F5]/90 backdrop-blur-xl px-4 pb-3 border-b border-stone-200/60">
-          <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-base leading-none">🐾</span>
-              <h1 className="text-base font-extrabold tracking-tight text-stone-900">
+              <h1 className="text-base font-extrabold tracking-tight text-stone-900 truncate">
                 杨旺旺の喵
               </h1>
+              {memberName.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('customize')}
+                  className="rounded-full bg-orange-100/80 px-2 py-0.5 text-[10px] font-semibold text-orange-700 shrink-0"
+                  title="当前记录人"
+                >
+                  {memberName.trim()}
+                </button>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setEditingCat(activeCat);
-                setCatModalOpen(true);
-              }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 active:scale-95"
-              title="小猫档案"
-            >
-              <Settings2 className="h-4 w-4" />
-            </button>
-          </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-              {state.cats.map((cat) => {
-                const isActive = cat.id === activeCat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setState((prev) => ({ ...prev, activeCatId: cat.id }))}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold transition ${
-                      isActive
-                        ? 'bg-stone-900 text-white shadow-xs'
-                        : 'bg-white text-stone-600 border border-stone-200'
-                    }`}
-                  >
-                    <span>{cat.emoji}</span>
-                    <span>{cat.name}</span>
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {hasCloud && (
+                <button
+                  type="button"
+                  onClick={runCloudSync}
+                  className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold active:scale-95 ${
+                    syncState === 'error'
+                      ? 'border-rose-200 bg-rose-50 text-rose-600'
+                      : 'border-sky-200 bg-sky-50 text-sky-700'
+                  }`}
+                  title="点击立即同步家庭数据"
+                >
+                  {syncState === 'syncing' ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Cloud className="h-3.5 w-3.5" />
+                  )}
+                  <span>{syncState === 'syncing' ? '同步中' : syncState === 'error' ? '重试' : '已同步'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setChangelogOpen(true)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white border border-stone-200 text-amber-500 active:scale-95"
+                title="版本更新公告"
+              >
+                <Sparkles className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => {
-                  setEditingCat(null);
+                  setEditingCat(activeCat);
                   setCatModalOpen(true);
                 }}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-stone-300 bg-white text-stone-500 active:scale-95"
-                title="添加小猫"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white border border-stone-200 text-stone-600 active:scale-95"
+                title="小猫档案"
               >
-                <Plus className="h-4 w-4" />
+                <Settings2 className="h-4 w-4" />
               </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {state.cats.map((cat) => {
+              const isActive = cat.id === activeCat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setState((prev) => ({ ...prev, activeCatId: cat.id }))}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-bold transition ${
+                    isActive
+                      ? 'bg-stone-900 text-white shadow-xs'
+                      : 'bg-white text-stone-600 border border-stone-200'
+                  }`}
+                >
+                  <span>{cat.emoji}</span>
+                  <span>{cat.name}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCat(null);
+                setCatModalOpen(true);
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-stone-300 bg-white text-stone-500 active:scale-95"
+              title="添加小猫"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
           </div>
 
           <div className="mt-1.5 flex items-center gap-2 text-[11px] text-stone-500 px-1">
@@ -287,6 +504,11 @@ export function App() {
           {activeTab === 'customize' && (
             <CustomizeView
               state={state}
+              memberName={memberName}
+              notificationPermission={notifPerm}
+              onChangeMemberName={handleChangeMemberName}
+              onRequestNotification={handleRequestNotification}
+              onOpenChangelog={() => setChangelogOpen(true)}
               onCreateType={() => {
                 setEditingType(null);
                 setTypeModalOpen(true);
@@ -365,6 +587,15 @@ export function App() {
             setEditingType(null);
           }}
           onSave={handleSaveType}
+        />
+
+        {/* 版本更新公告弹窗 */}
+        <ChangelogModal
+          open={changelogOpen}
+          isFirstSeen={isFirstSeenRelease}
+          notificationPermission={notifPerm}
+          onRequestNotification={handleRequestNotification}
+          onClose={handleCloseChangelog}
         />
       </div>
     </div>

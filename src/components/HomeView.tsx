@@ -311,7 +311,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       <span className="text-sm font-semibold text-stone-800">
                         {type?.name ?? rec.typeId}
                       </span>
-                      <span className="text-[11px] text-stone-400">{formatTime(rec.timestamp)}</span>
+                      <span className="text-[11px] text-stone-400">
+                        {rec.createdBy ? `${rec.createdBy} · ` : ''}
+                        {formatTime(rec.timestamp)}
+                      </span>
                     </div>
                     {tags.length > 0 && (
                       <div className="mt-1 flex flex-wrap gap-1">

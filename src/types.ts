@@ -59,12 +59,15 @@ export interface CatRecord {
   payload: Record<string, string | number | boolean>;
   note?: string;
   photoDataUrl?: string;
+  createdBy?: string;
+  updatedAt?: string;
 }
 
 export interface SyncConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
   syncKey: string;
+  autoSync?: boolean;
   lastSyncedAt?: string;
 }
 
@@ -74,6 +77,7 @@ export interface AppState {
   cats: CatProfile[];
   recordTypes: RecordTypeDefinition[];
   records: CatRecord[];
+  deletedRecordIds?: string[];
   enabledPlugins: string[];
   syncConfig?: SyncConfig;
 }

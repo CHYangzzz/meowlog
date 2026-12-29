@@ -39,6 +39,7 @@ export interface RecordTypeDefinition {
   cycleDays?: number;
   fields: FieldDefinition[];
   quickPresets?: QuickPreset[];
+  updatedAt?: string;
 }
 
 export interface CatProfile {
@@ -49,6 +50,7 @@ export interface CatProfile {
   birthday?: string; // YYYY-MM-DD
   dailyWaterGoalMl: number;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface CatRecord {
@@ -78,6 +80,8 @@ export interface AppState {
   recordTypes: RecordTypeDefinition[];
   records: CatRecord[];
   deletedRecordIds?: string[];
+  deletedCatIds?: string[];
+  deletedTypeIds?: string[];
   enabledPlugins: string[];
   syncConfig?: SyncConfig;
 }

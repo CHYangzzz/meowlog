@@ -182,7 +182,16 @@ export function App() {
       runCloudSync();
     }, 900);
     return () => window.clearTimeout(t);
-  }, [state.records, state.cats, state.recordTypes, state.deletedRecordIds, state.syncConfig, runCloudSync]);
+  }, [
+    state.records,
+    state.cats,
+    state.recordTypes,
+    state.deletedRecordIds,
+    state.deletedCatIds,
+    state.deletedTypeIds,
+    state.syncConfig,
+    runCloudSync,
+  ]);
 
   const activeCat =
     state.cats.find((c) => c.id === state.activeCatId) ?? state.cats[0];
@@ -274,15 +283,16 @@ export function App() {
 
   const handleSaveCat = (cat: CatProfile) => {
     localDirtyRef.current = true;
+    const stamped: CatProfile = { ...cat, updatedAt: new Date().toISOString() };
     setState((prev) => {
-      const exists = prev.cats.some((c) => c.id === cat.id);
+      const exists = prev.cats.some((c) => c.id === stamped.id);
       const cats = exists
-        ? prev.cats.map((c) => (c.id === cat.id ? cat : c))
-        : [...prev.cats, cat];
+        ? prev.cats.map((c) => (c.id === stamped.id ? stamped : c))
+        : [...prev.cats, stamped];
       return {
         ...prev,
         cats,
-        activeCatId: cat.id,
+        activeCatId: stamped.id,
       };
     });
   };
@@ -299,29 +309,32 @@ export function App() {
         activeCatId: cats[0].id,
         records: prev.records.filter((r) => r.catId !== catId),
         deletedRecordIds: [...(prev.deletedRecordIds ?? []), ...removedIds].slice(-500),
+        deletedCatIds: [...(prev.deletedCatIds ?? []), catId].slice(-100),
       };
     });
   };
 
   const handleSaveType = (type: RecordTypeDefinition) => {
     localDirtyRef.current = true;
+    const stamped: RecordTypeDefinition = { ...type, updatedAt: new Date().toISOString() };
     setState((prev) => {
-      const exists = prev.recordTypes.some((t) => t.id === type.id);
+      const exists = prev.recordTypes.some((t) => t.id === stamped.id);
       return {
         ...prev,
         recordTypes: exists
-          ? prev.recordTypes.map((t) => (t.id === type.id ? type : t))
-          : [...prev.recordTypes, type],
+          ? prev.recordTypes.map((t) => (t.id === stamped.id ? stamped : t))
+          : [...prev.recordTypes, stamped],
       };
     });
   };
 
   const handleToggleTypeEnabled = (typeId: string) => {
     localDirtyRef.current = true;
+    const nowIso = new Date().toISOString();
     setState((prev) => ({
       ...prev,
       recordTypes: prev.recordTypes.map((t) =>
-        t.id === typeId ? { ...t, enabled: !t.enabled } : t
+        t.id === typeId ? { ...t, enabled: !t.enabled, updatedAt: nowIso } : t
       ),
     }));
   };
@@ -331,6 +344,7 @@ export function App() {
     setState((prev) => ({
       ...prev,
       recordTypes: prev.recordTypes.filter((t) => t.id !== typeId),
+      deletedTypeIds: [...(prev.deletedTypeIds ?? []), typeId].slice(-100),
     }));
   };
 

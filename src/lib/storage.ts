@@ -42,9 +42,9 @@ export function loadState(): AppState {
     const raw = localStorage.getItem(STORAGE_KEY);
     const envUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
     const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-    const envSyncKey = (import.meta.env.VITE_FAMILY_SYNC_KEY as string | undefined) || 'yangwangwang-family';
+    const envSyncKey = import.meta.env.VITE_FAMILY_SYNC_KEY as string | undefined;
     const envSyncConfig: SyncConfig | undefined =
-      envUrl && envKey
+      envUrl && envKey && envSyncKey
         ? { supabaseUrl: envUrl, supabaseAnonKey: envKey, syncKey: envSyncKey, autoSync: true }
         : undefined;
 
@@ -54,14 +54,21 @@ export function loadState(): AppState {
     }
     const parsed = JSON.parse(raw) as AppState;
     if (!parsed || !Array.isArray(parsed.cats) || !Array.isArray(parsed.recordTypes)) {
-      return createInitialState();
+      const init = createInitialState();
+      return envSyncConfig ? { ...init, syncConfig: envSyncConfig } : init;
     }
+    const effectiveSync =
+      parsed.syncConfig?.supabaseUrl && parsed.syncConfig?.supabaseAnonKey && parsed.syncConfig?.syncKey
+        ? parsed.syncConfig
+        : envSyncConfig;
     return {
       ...createInitialState(),
       ...parsed,
       deletedRecordIds: parsed.deletedRecordIds ?? [],
+      deletedCatIds: parsed.deletedCatIds ?? [],
+      deletedTypeIds: parsed.deletedTypeIds ?? [],
       enabledPlugins: parsed.enabledPlugins ?? ['water-goal-ring', 'food-leaderboard'],
-      syncConfig: parsed.syncConfig ?? envSyncConfig,
+      syncConfig: effectiveSync,
     };
   } catch {
     return createInitialState();
@@ -126,29 +133,54 @@ export function consumeFamilyInviteFromUrl(): SyncConfig | null {
   }
 }
 
-/** 无冲突合并两份家庭状态（按 ID 合并，避免家人同时打卡互相覆盖） */
+/** 无冲突合并两份家庭状态（按 ID 与 updatedAt 时间戳合并，谁最新编辑以谁为准，绝不互相覆盖） */
 export function mergeAppStates(local: AppState, remote: AppState): AppState {
-  const deletedSet = new Set<string>([
+  const deletedRecords = new Set<string>([
     ...(local.deletedRecordIds ?? []),
     ...(remote.deletedRecordIds ?? []),
   ]);
+  const deletedCats = new Set<string>([
+    ...(local.deletedCatIds ?? []),
+    ...(remote.deletedCatIds ?? []),
+  ]);
+  const deletedTypes = new Set<string>([
+    ...(local.deletedTypeIds ?? []),
+    ...(remote.deletedTypeIds ?? []),
+  ]);
 
-  // 1. 合并小猫档案（优先保留本地编辑，并补入远端新增小猫）
+  const ts = (iso?: string) => (iso ? new Date(iso).getTime() : 0);
+
+  // 1. 合并小猫档案（按 updatedAt 取最新编辑，排除已删除）
   const catMap = new Map<string, CatProfile>();
-  for (const c of remote.cats) catMap.set(c.id, c);
-  for (const c of local.cats) catMap.set(c.id, c);
+  const upsertCat = (c: CatProfile) => {
+    if (deletedCats.has(c.id)) return;
+    const prev = catMap.get(c.id);
+    if (!prev || ts(c.updatedAt) >= ts(prev.updatedAt)) {
+      catMap.set(c.id, c);
+    }
+  };
+  for (const c of remote.cats) upsertCat(c);
+  for (const c of local.cats) upsertCat(c);
   const cats = Array.from(catMap.values());
+  const safeCats = cats.length > 0 ? cats : remote.cats.length > 0 ? remote.cats : local.cats;
 
-  // 2. 合并记录类型（保留双方自定义模块）
+  // 2. 合并记录类型（按 updatedAt 取最新编辑，保留双方自定义模块）
   const typeMap = new Map<string, RecordTypeDefinition>();
-  for (const t of remote.recordTypes) typeMap.set(t.id, t);
-  for (const t of local.recordTypes) typeMap.set(t.id, t);
+  const upsertType = (t: RecordTypeDefinition) => {
+    if (deletedTypes.has(t.id)) return;
+    const prev = typeMap.get(t.id);
+    if (!prev || ts(t.updatedAt) >= ts(prev.updatedAt)) {
+      typeMap.set(t.id, t);
+    }
+  };
+  for (const t of remote.recordTypes) upsertType(t);
+  for (const t of local.recordTypes) upsertType(t);
   const recordTypes = Array.from(typeMap.values());
 
   // 3. 合并事件记录（按 updatedAt / timestamp 取最新，排除已删除 ID）
   const recMap = new Map<string, CatRecord>();
   const upsertRec = (r: CatRecord) => {
-    if (deletedSet.has(r.id)) return;
+    if (deletedRecords.has(r.id)) return;
     const prev = recMap.get(r.id);
     if (!prev) {
       recMap.set(r.id, r);
@@ -165,17 +197,19 @@ export function mergeAppStates(local: AppState, remote: AppState): AppState {
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
   );
 
-  const activeCatId = cats.some((c) => c.id === local.activeCatId)
+  const activeCatId = safeCats.some((c) => c.id === local.activeCatId)
     ? local.activeCatId
-    : cats[0]?.id ?? local.activeCatId;
+    : safeCats[0]?.id ?? local.activeCatId;
 
   return {
     ...local,
     activeCatId,
-    cats,
+    cats: safeCats,
     recordTypes,
     records,
-    deletedRecordIds: Array.from(deletedSet).slice(-500),
+    deletedRecordIds: Array.from(deletedRecords).slice(-500),
+    deletedCatIds: Array.from(deletedCats).slice(-100),
+    deletedTypeIds: Array.from(deletedTypes).slice(-100),
   };
 }
 

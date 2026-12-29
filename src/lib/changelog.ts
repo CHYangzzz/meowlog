@@ -5,13 +5,22 @@ export interface ReleaseNote {
   highlights: string[];
 }
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 
 /**
  * 每次发布新功能只需在最顶部新增一条版本记录，
  * 你和家人下次打开 App 时就会自动收到更新公告弹窗。
  */
 export const CHANGELOG: ReleaseNote[] = [
+  {
+    version: '1.2.1',
+    date: '2026-12-29',
+    title: 'iPhone 主屏自动接入家庭云同步',
+    highlights: [
+      '☁️ 修复 iOS 主屏独立存储沙盒导致的未自动同步问题：现在打开桌面图标即自动开启家庭云同步并显示「已同步」',
+      '🤝 升级多人合并规则：修改小猫档案、增删自定义模块时按最新修改时间合并，再也不会互相覆盖',
+    ],
+  },
   {
     version: '1.2.0',
     date: '2026-12-29',

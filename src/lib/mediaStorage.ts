@@ -175,10 +175,11 @@ export interface UploadedVideoResult {
   originalBytes: number;
   uploadedBytes: number;
   compressed: boolean;
+  skipReason?: string;
 }
 
 export interface VideoUploadCallbacks {
-  onStage?: (stage: 'compressing' | 'uploading') => void;
+  onStage?: (stage: 'compressing' | 'uploading', sizeBytes?: number) => void;
   onProgress?: (pct: number) => void;
 }
 
@@ -201,20 +202,23 @@ function pickMp4RecorderMime(): string | null {
 }
 
 /**
- * 浏览器端硬件加速视频压缩（4K/高码率 -> 720p ~1.5Mbps MP4，通常体积缩小 75%–90%）
- * 保留声音；若设备不支持或压缩未明显减小体积，返回 null 自动回退原片上传。
+ * 浏览器端硬件加速视频压缩（4K/高码率 -> 720p ~1.5Mbps MP4）
+ * 注意：iOS Safari 限制非静音自动播放，因此静音重录可稳定压缩体积 80%+；
+ * 若需要保留声音且系统拒绝播放，则安全回退原片并告知原因。
  */
 async function compressVideoFile(
   file: File,
-  onProgress?: (pct: number) => void
-): Promise<{ blob: Blob; thumbUrl?: string } | null> {
+  onProgress?: (pct: number) => void,
+  keepAudio = false
+): Promise<{ blob: Blob; thumbUrl?: string } | { skipReason: string }> {
   const mimeType = pickMp4RecorderMime();
-  if (!mimeType) return null;
+  if (!mimeType) return { skipReason: '当前浏览器不支持 MP4 编码压缩' };
 
   const objectUrl = URL.createObjectURL(file);
   const video = document.createElement('video');
   video.src = objectUrl;
   video.playsInline = true;
+  video.muted = !keepAudio;
   video.preload = 'auto';
   video.crossOrigin = 'anonymous';
   video.style.position = 'fixed';
@@ -259,10 +263,9 @@ async function compressVideoFile(
     });
 
     const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
-    // 超过 90 秒的超长视频不强行实时重录，避免用户久等
     if (!duration || duration > 90) {
       cleanup();
-      return null;
+      return { skipReason: '超过 90 秒的长视频已直接传原片' };
     }
 
     const srcW = video.videoWidth || 1280;
@@ -272,7 +275,6 @@ async function compressVideoFile(
     const longSide = Math.max(srcW, srcH);
     const shortSide = Math.min(srcW, srcH);
     const scale = Math.min(1, maxLong / longSide, maxShort / shortSide);
-    // H.264 要求宽高为偶数
     const outW = Math.max(2, Math.round((srcW * scale) / 2) * 2);
     const outH = Math.max(2, Math.round((srcH * scale) / 2) * 2);
 
@@ -282,43 +284,39 @@ async function compressVideoFile(
     const ctx = canvas.getContext('2d');
     if (!ctx || typeof canvas.captureStream !== 'function') {
       cleanup();
-      return null;
+      return { skipReason: '当前设备不支持 Canvas 录屏压缩' };
     }
 
     const canvasStream = canvas.captureStream(30);
     const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
-    // 通过 Web Audio 抓取原始音频轨且不外放声音
-    let hasAudio = false;
-    try {
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (AudioCtx) {
-        audioCtx = new AudioCtx();
-        if (audioCtx.state === 'suspended') {
-          await audioCtx.resume().catch(() => undefined);
+    if (keepAudio) {
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          if (audioCtx.state === 'suspended') {
+            await audioCtx.resume().catch(() => undefined);
+          }
+          const source = audioCtx.createMediaElementSource(video);
+          const dest = audioCtx.createMediaStreamDestination();
+          source.connect(dest);
+          for (const t of dest.stream.getAudioTracks()) {
+            tracks.push(t);
+          }
         }
-        const source = audioCtx.createMediaElementSource(video);
-        const dest = audioCtx.createMediaStreamDestination();
-        source.connect(dest);
-        for (const t of dest.stream.getAudioTracks()) {
-          tracks.push(t);
-          hasAudio = true;
-        }
+      } catch {
+        // ignore audio capture failure
       }
-    } catch {
-      hasAudio = false;
     }
-
-    video.muted = !hasAudio;
 
     try {
       await video.play();
     } catch {
-      // 若系统禁止带音轨播放，放弃有损静音压缩，回退直传原片保住声音
       cleanup();
-      return null;
+      return { skipReason: 'iOS 限制网页端有声重录，已自动回退传原片' };
     }
 
     const combinedStream = new MediaStream(tracks);
@@ -387,18 +385,18 @@ async function compressVideoFile(
     cleanup();
 
     if (!resultBlob || resultBlob.size < 30_000 || resultBlob.size >= file.size * 0.88) {
-      return null;
+      return { skipReason: '原视频已较紧凑，直接上传原片' };
     }
 
     return { blob: resultBlob, thumbUrl };
   } catch {
     cleanup();
-    return null;
+    return { skipReason: '浏览器视频压缩受限，已自动回退原片上传' };
   }
 }
 
 /**
- * 上传视频或实况动态短片（大于 4MB 时默认自动硬件压缩成 720p MP4；支持两段式进度回调）
+ * 上传视频或实况动态短片
  */
 export async function uploadGrowthVideo(
   file: File,
@@ -409,23 +407,26 @@ export async function uploadGrowthVideo(
     throw new Error('上传视频需要先开启家庭云同步（Supabase Storage）');
   }
 
-  const autoCompress = callbacks?.autoCompress ?? true;
+  const autoCompress = callbacks?.autoCompress ?? false;
   let uploadBlob: Blob = file;
   let thumbUrl: string | undefined;
   let compressed = false;
+  let skipReason: string | undefined;
   let ext = file.name.split('.').pop()?.toLowerCase() || 'mp4';
   if (!['mp4', 'mov', 'm4v', 'webm'].includes(ext)) ext = 'mp4';
 
-  // 超过 4MB 的视频自动尝试 720p 压缩
+  // 开启「极速静音压缩」时，在 iOS 上可稳定将 20MB+ 视频压至 2-3MB
   if (autoCompress && file.size > 4 * 1024 * 1024) {
-    callbacks?.onStage?.('compressing');
+    callbacks?.onStage?.('compressing', file.size);
     callbacks?.onProgress?.(1);
-    const comp = await compressVideoFile(file, callbacks?.onProgress);
-    if (comp) {
+    const comp = await compressVideoFile(file, callbacks?.onProgress, false);
+    if ('blob' in comp) {
       uploadBlob = comp.blob;
       thumbUrl = comp.thumbUrl;
       compressed = true;
       ext = 'mp4';
+    } else {
+      skipReason = comp.skipReason;
     }
   }
 
@@ -435,7 +436,7 @@ export async function uploadGrowthVideo(
     throw new Error(`这段视频 ${mb}MB，超过免费云相册单文件 50MB 上限，请先在相册裁短一点`);
   }
 
-  callbacks?.onStage?.('uploading');
+  callbacks?.onStage?.('uploading', uploadBlob.size);
   callbacks?.onProgress?.(1);
 
   const [extractedThumb, videoUrl] = await Promise.all([
@@ -449,5 +450,6 @@ export async function uploadGrowthVideo(
     originalBytes: file.size,
     uploadedBytes: uploadBlob.size,
     compressed,
+    skipReason,
   };
 }

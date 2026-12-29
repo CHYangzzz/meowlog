@@ -273,7 +273,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
   };
 
   const handleMixedMediaFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []).slice(0, 9);
+    const files = Array.from(e.target.files ?? []).slice(0, 20);
     e.target.value = '';
     if (!files.length) return;
 
@@ -302,50 +302,26 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
       })),
     ]);
 
-    // 2. 并发上传（视频单独避免多路同时重录争抢硬件编码器，照片最多 3 路并发）
-    const queue = [...batch];
+    // 2. 照片优先并发上传，视频串行压缩避免争抢手机硬件编码器
+    const photoQueue = batch.filter((b) => !b.isVideo);
+    const videoQueue = batch.filter((b) => b.isVideo);
     const savedNotes: string[] = [];
-    const runWorker = async () => {
-      while (queue.length > 0) {
-        const item = queue.shift();
+
+    const runPhotoWorker = async () => {
+      while (photoQueue.length > 0) {
+        const item = photoQueue.shift();
         if (!item) break;
         try {
-          if (item.isVideo) {
-            const res = await uploadGrowthVideo(item.file, syncConfig, {
-              autoCompress: autoCompressVideo,
-              onStage: (stage) => updateTask(item.id, { stage, progress: 1 }),
-              onProgress: (pct) => updateTask(item.id, { progress: pct }),
-            });
-            if (res.compressed) {
-              savedNotes.push(
-                `视频已压缩：${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
-              );
-            }
-            setMedia((prev) => [
-              ...prev,
-              {
-                id: item.id,
-                kind: 'video',
-                url: res.thumbUrl || '',
-                videoUrl: res.videoUrl,
-              },
-            ]);
-          } else {
-            const res = await uploadGrowthPhoto(item.file, syncConfig, (pct) =>
-              updateTask(item.id, { progress: pct })
-            );
-            setMedia((prev) => [
-              ...prev,
-              {
-                id: item.id,
-                kind: 'photo',
-                url: res.url,
-              },
-            ]);
-          }
+          const res = await uploadGrowthPhoto(item.file, syncConfig, (pct) =>
+            updateTask(item.id, { progress: pct })
+          );
+          setMedia((prev) => [
+            ...prev,
+            { id: item.id, kind: 'photo', url: res.url },
+          ]);
           setUploadTasks((prev) => prev.filter((t) => t.id !== item.id));
         } catch (err) {
-          const msg = err instanceof Error ? err.message : '上传失败';
+          const msg = err instanceof Error ? err.message : '照片上传失败';
           updateTask(item.id, { error: msg, progress: 0 });
           setUploadMsg(msg);
         } finally {
@@ -354,8 +330,52 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
       }
     };
 
-    const hasVideoInBatch = batch.some((b) => b.isVideo);
-    await Promise.all(hasVideoInBatch ? [runWorker(), runWorker()] : [runWorker(), runWorker(), runWorker()]);
+    const runVideoWorker = async () => {
+      while (videoQueue.length > 0) {
+        const item = videoQueue.shift();
+        if (!item) break;
+        try {
+          const res = await uploadGrowthVideo(item.file, syncConfig, {
+            autoCompress: autoCompressVideo,
+            onStage: (stage, sizeBytes) =>
+              updateTask(item.id, {
+                stage,
+                progress: 1,
+                ...(sizeBytes ? { sizeLabel: formatFileSize(sizeBytes) } : {}),
+              }),
+            onProgress: (pct) => updateTask(item.id, { progress: pct }),
+          });
+          if (res.compressed) {
+            savedNotes.push(
+              `已压缩 ${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
+            );
+          } else if (res.skipReason) {
+            savedNotes.push(res.skipReason);
+          }
+          setMedia((prev) => [
+            ...prev,
+            {
+              id: item.id,
+              kind: 'video',
+              url: res.thumbUrl || '',
+              videoUrl: res.videoUrl,
+            },
+          ]);
+          setUploadTasks((prev) => prev.filter((t) => t.id !== item.id));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '视频上传失败';
+          updateTask(item.id, { error: msg, progress: 0 });
+          setUploadMsg(msg);
+        }
+      }
+    };
+
+    await Promise.all([
+      runPhotoWorker(),
+      runPhotoWorker(),
+      runPhotoWorker(),
+      runVideoWorker(),
+    ]);
     if (savedNotes.length) {
       setUploadMsg(`🗜️ ${savedNotes.join('；')}`);
     }
@@ -384,7 +404,12 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     try {
       const res = await uploadGrowthVideo(file, syncConfig, {
         autoCompress: autoCompressVideo,
-        onStage: (stage) => updateTask(id, { stage, progress: 1 }),
+        onStage: (stage, sizeBytes) =>
+          updateTask(id, {
+            stage,
+            progress: 1,
+            ...(sizeBytes ? { sizeLabel: formatFileSize(sizeBytes) } : {}),
+          }),
         onProgress: (pct) => updateTask(id, { progress: pct }),
       });
       if (liveDraftPhoto) {
@@ -663,16 +688,13 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                 <label className="block text-xs font-semibold text-stone-600">
                   照片 / 苹果实况图 / 视频
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-orange-300 bg-orange-50/60 py-3 text-xs font-semibold text-orange-700 active:scale-95">
-                    <div className="flex items-center gap-1.5">
-                      <Camera className="h-4 w-4" />
-                      <Film className="h-4 w-4" />
-                    </div>
-                    <span>选照片 / 视频（可混选）</span>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-orange-300 bg-orange-50/60 py-2.5 text-[11px] font-semibold text-orange-700 active:scale-95">
+                    <Camera className="h-4 w-4" />
+                    <span>+ 选照片</span>
                     <input
                       type="file"
-                      accept="image/*,video/*"
+                      accept="image/*"
                       multiple
                       disabled={uploading}
                       onChange={handleMixedMediaFiles}
@@ -680,9 +702,22 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                     />
                   </label>
 
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 py-3 text-xs font-semibold text-amber-700 active:scale-95">
+                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-sky-300 bg-sky-50/60 py-2.5 text-[11px] font-semibold text-sky-700 active:scale-95">
+                    <Film className="h-4 w-4" />
+                    <span>+ 选视频</span>
+                    <input
+                      type="file"
+                      accept="video/*"
+                      multiple
+                      disabled={uploading}
+                      onChange={handleMixedMediaFiles}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 py-2.5 text-[11px] font-semibold text-amber-700 active:scale-95">
                     <Radio className="h-4 w-4" />
-                    <span>{liveDraftPhoto ? '再选实况短视频' : '实况 LIVE 模式'}</span>
+                    <span>{liveDraftPhoto ? '选实况视频' : '实况LIVE'}</span>
                     <input
                       type="file"
                       accept={liveDraftPhoto ? 'video/*' : 'image/*'}
@@ -696,9 +731,9 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setAutoCompressVideo((v) => !v)}
-                  className="flex w-full items-center justify-between rounded-xl bg-stone-50 border border-stone-200/80 px-3 py-2 text-[11px] font-medium text-stone-700"
+                  className="flex w-full items-center justify-between rounded-xl bg-stone-50 border border-stone-200/80 px-3 py-2 text-[11px] font-medium text-stone-700 text-left"
                 >
-                  <span>🗜️ 自动压缩大视频（&gt;4MB 自动转 720p，省 80% 空间）</span>
+                  <span>🗜️ 自动压小视频（720p 省 85% 空间 · 静音模式）</span>
                   <span
                     className={`ml-2 inline-flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 transition ${
                       autoCompressVideo ? 'bg-orange-500 justify-end' : 'bg-stone-300 justify-start'

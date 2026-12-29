@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
-  Film,
   Mic,
   MicOff,
   Play,
@@ -14,7 +13,7 @@ import {
 } from 'lucide-react';
 import { CatProfile, GrowthMoment, MomentMediaItem, SyncConfig } from '../types';
 import { getCatAgeLabel } from '../lib/helpers';
-import { uploadGrowthPhoto, uploadGrowthVideo } from '../lib/mediaStorage';
+import { uploadGrowthPhoto } from '../lib/mediaStorage';
 import { useVoiceInput } from '../lib/voice';
 
 const MILESTONE_TAGS = [
@@ -217,8 +216,6 @@ const LightboxMediaViewer: React.FC<{
 
 interface UploadTask {
   id: string;
-  kind: 'photo' | 'video' | 'live';
-  stage: 'compressing' | 'uploading';
   previewUrl?: string;
   sizeLabel: string;
   progress: number;
@@ -244,8 +241,6 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
   const [media, setMedia] = useState<MomentMediaItem[]>([]);
   const [uploadTasks, setUploadTasks] = useState<UploadTask[]>([]);
   const [uploadMsg, setUploadMsg] = useState<string | null>(null);
-  const [autoCompressVideo, setAutoCompressVideo] = useState(true);
-  const [liveDraftPhoto, setLiveDraftPhoto] = useState<string | null>(null);
   const [lightboxItem, setLightboxItem] = useState<MomentMediaItem | null>(null);
 
   const uploading = uploadTasks.some((t) => !t.error && t.progress < 100);
@@ -265,51 +260,39 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     setMedia([]);
     setUploadTasks([]);
     setUploadMsg(null);
-    setLiveDraftPhoto(null);
   };
 
   const updateTask = (taskId: string, patch: Partial<UploadTask>) => {
     setUploadTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
   };
 
-  const handleMixedMediaFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []).slice(0, 20);
     e.target.value = '';
     if (!files.length) return;
 
     setUploadMsg(null);
 
-    // 1. 立即为所有选中的照片/视频生成占位预览卡片与进度条
     const batch = files.map((file) => {
-      const isVideo =
-        file.type.startsWith('video/') || /\.(mp4|mov|m4v|webm)$/i.test(file.name);
       const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const previewUrl = !isVideo ? URL.createObjectURL(file) : undefined;
-      return { file, isVideo, id, previewUrl };
+      const previewUrl = URL.createObjectURL(file);
+      return { file, id, previewUrl };
     });
 
     setUploadTasks((prev) => [
       ...prev,
       ...batch.map((b) => ({
         id: b.id,
-        kind: (b.isVideo ? 'video' : 'photo') as 'photo' | 'video',
-        stage: (b.isVideo && autoCompressVideo && b.file.size > 4 * 1024 * 1024
-          ? 'compressing'
-          : 'uploading') as 'compressing' | 'uploading',
         previewUrl: b.previewUrl,
         sizeLabel: formatFileSize(b.file.size),
-        progress: 2,
+        progress: 5,
       })),
     ]);
 
-    // 2. 照片优先并发上传，视频串行压缩避免争抢手机硬件编码器
-    const photoQueue = batch.filter((b) => !b.isVideo);
-    const videoQueue = batch.filter((b) => b.isVideo);
-    const savedNotes: string[] = [];
-
-    const runPhotoWorker = async () => {
-      while (photoQueue.length > 0) {
-        const item = photoQueue.shift();
+    const queue = [...batch];
+    const runWorker = async () => {
+      while (queue.length > 0) {
+        const item = queue.shift();
         if (!item) break;
         try {
           const res = await uploadGrowthPhoto(item.file, syncConfig, (pct) =>
@@ -325,154 +308,12 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
           updateTask(item.id, { error: msg, progress: 0 });
           setUploadMsg(msg);
         } finally {
-          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+          URL.revokeObjectURL(item.previewUrl);
         }
       }
     };
 
-    const runVideoWorker = async () => {
-      while (videoQueue.length > 0) {
-        const item = videoQueue.shift();
-        if (!item) break;
-        try {
-          const res = await uploadGrowthVideo(item.file, syncConfig, {
-            autoCompress: autoCompressVideo,
-            onStage: (stage, sizeBytes) =>
-              updateTask(item.id, {
-                stage,
-                progress: 1,
-                ...(sizeBytes ? { sizeLabel: formatFileSize(sizeBytes) } : {}),
-              }),
-            onProgress: (pct) => updateTask(item.id, { progress: pct }),
-          });
-          if (res.compressed) {
-            savedNotes.push(
-              `已压缩 ${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
-            );
-          } else if (res.skipReason) {
-            savedNotes.push(res.skipReason);
-          }
-          setMedia((prev) => [
-            ...prev,
-            {
-              id: item.id,
-              kind: 'video',
-              url: res.thumbUrl || '',
-              videoUrl: res.videoUrl,
-            },
-          ]);
-          setUploadTasks((prev) => prev.filter((t) => t.id !== item.id));
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : '视频上传失败';
-          updateTask(item.id, { error: msg, progress: 0 });
-          setUploadMsg(msg);
-        }
-      }
-    };
-
-    await Promise.all([
-      runPhotoWorker(),
-      runPhotoWorker(),
-      runPhotoWorker(),
-      runVideoWorker(),
-    ]);
-    if (savedNotes.length) {
-      setUploadMsg(`🗜️ ${savedNotes.join('；')}`);
-    }
-  };
-
-  const handleVideoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const id = `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const isLive = Boolean(liveDraftPhoto);
-    setUploadMsg(null);
-    setUploadTasks((prev) => [
-      ...prev,
-      {
-        id,
-        kind: isLive ? 'live' : 'video',
-        stage: autoCompressVideo && file.size > 4 * 1024 * 1024 ? 'compressing' : 'uploading',
-        previewUrl: liveDraftPhoto ?? undefined,
-        sizeLabel: formatFileSize(file.size),
-        progress: 2,
-      },
-    ]);
-
-    try {
-      const res = await uploadGrowthVideo(file, syncConfig, {
-        autoCompress: autoCompressVideo,
-        onStage: (stage, sizeBytes) =>
-          updateTask(id, {
-            stage,
-            progress: 1,
-            ...(sizeBytes ? { sizeLabel: formatFileSize(sizeBytes) } : {}),
-          }),
-        onProgress: (pct) => updateTask(id, { progress: pct }),
-      });
-      if (liveDraftPhoto) {
-        setMedia((prev) => [
-          ...prev,
-          {
-            id,
-            kind: 'live',
-            url: liveDraftPhoto,
-            videoUrl: res.videoUrl,
-          },
-        ]);
-        setLiveDraftPhoto(null);
-        setUploadMsg(
-          res.compressed
-            ? `实况图已合成（已压缩 ${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}）✨`
-            : '实况图已合成！发布后长按照片即可播放动态实况 ✨'
-        );
-      } else {
-        setMedia((prev) => [
-          ...prev,
-          {
-            id,
-            kind: 'video',
-            url: res.thumbUrl || '',
-            videoUrl: res.videoUrl,
-          },
-        ]);
-        if (res.compressed) {
-          setUploadMsg(
-            `🗜️ 视频已压缩：${formatFileSize(res.originalBytes)} → ${formatFileSize(res.uploadedBytes)}`
-          );
-        }
-      }
-      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '视频上传失败';
-      updateTask(id, { error: msg, progress: 0 });
-      setUploadMsg(msg);
-    }
-  };
-
-  const handleLiveCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const id = `live-cover-${Date.now()}`;
-    setUploadMsg('正在处理实况封面图...');
-    setUploadTasks((prev) => [
-      ...prev,
-      { id, kind: 'live', stage: 'uploading', sizeLabel: formatFileSize(file.size), progress: 15 },
-    ]);
-    try {
-      const res = await uploadGrowthPhoto(file, syncConfig, (pct) =>
-        updateTask(id, { progress: pct })
-      );
-      setLiveDraftPhoto(res.url);
-      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
-      setUploadMsg('实况封面已就绪！再点「再选实况短视频」即可合成可长按播放的 LIVE 实况图');
-    } catch {
-      setUploadTasks((prev) => prev.filter((t) => t.id !== id));
-      setUploadMsg('实况封面处理失败');
-    }
+    await Promise.all([runWorker(), runWorker(), runWorker()]);
   };
 
   const toggleTag = (tag: string) => {
@@ -485,11 +326,11 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
     e.preventDefault();
     if (uploading) return;
     if (uploadTasks.some((t) => t.error)) {
-      setUploadMsg('有文件上传失败（标红卡片），请先点「移除」或重新选择后再发布');
+      setUploadMsg('有照片上传失败（标红卡片），请先点「移除」或重选后再发布');
       return;
     }
     if (!caption.trim() && media.length === 0) {
-      setUploadMsg('请至少上传一张照片/视频，或者写一句成长文案');
+      setUploadMsg('请至少选择一张照片，或者写一句成长文案');
       return;
     }
     onAddMoment({
@@ -512,7 +353,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
               📸 {cat.name} 的成长日记
             </h2>
             <p className="mt-0.5 text-xs text-stone-500">
-              已珍藏 <span className="font-bold text-orange-600">{moments.length}</span> 个成长瞬间 · 支持照片 / 实况 LIVE / 视频
+              已珍藏 <span className="font-bold text-orange-600">{moments.length}</span> 个成长瞬间 · 自动高清压缩，全家同步
             </p>
           </div>
           <button
@@ -535,7 +376,7 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
           <div className="text-3xl mb-2">🐾</div>
           <div className="text-sm font-bold text-stone-800">还没有成长瞬间</div>
           <p className="mt-1 text-xs leading-relaxed text-stone-400">
-            上传 {cat.name} 的可爱照片、苹果实况图或小视频，配上一句当时的心情和日期，全家都能随时翻看它的长大轨迹。
+            上传 {cat.name} 的可爱照片，配上一句当时的心情和日期，全家都能随时翻看它的长大轨迹。
           </p>
           <button
             type="button"
@@ -683,68 +524,33 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                 />
               </div>
 
-              {/* 媒体上传区：照片 / 实况 LIVE / 视频 */}
+              {/* 照片上传区 */}
               <div className="space-y-2">
-                <label className="block text-xs font-semibold text-stone-600">
-                  照片 / 苹果实况图 / 视频
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-orange-300 bg-orange-50/60 py-2.5 text-[11px] font-semibold text-orange-700 active:scale-95">
-                    <Camera className="h-4 w-4" />
-                    <span>+ 选照片</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      disabled={uploading}
-                      onChange={handleMixedMediaFiles}
-                      className="hidden"
-                    />
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-stone-600">
+                    成长照片（支持多选，自动高清压缩）
                   </label>
-
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-sky-300 bg-sky-50/60 py-2.5 text-[11px] font-semibold text-sky-700 active:scale-95">
-                    <Film className="h-4 w-4" />
-                    <span>+ 选视频</span>
-                    <input
-                      type="file"
-                      accept="video/*"
-                      multiple
-                      disabled={uploading}
-                      onChange={handleMixedMediaFiles}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="flex cursor-pointer flex-col items-center gap-1 rounded-2xl border border-dashed border-amber-300 bg-amber-50/60 py-2.5 text-[11px] font-semibold text-amber-700 active:scale-95">
-                    <Radio className="h-4 w-4" />
-                    <span>{liveDraftPhoto ? '选实况视频' : '实况LIVE'}</span>
-                    <input
-                      type="file"
-                      accept={liveDraftPhoto ? 'video/*' : 'image/*'}
-                      disabled={uploading}
-                      onChange={liveDraftPhoto ? handleVideoFile : handleLiveCoverFile}
-                      className="hidden"
-                    />
-                  </label>
+                  {media.length > 0 && (
+                    <span className="text-[11px] font-medium text-orange-600">
+                      已选 {media.length} 张
+                    </span>
+                  )}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setAutoCompressVideo((v) => !v)}
-                  className="flex w-full items-center justify-between rounded-xl bg-stone-50 border border-stone-200/80 px-3 py-2 text-[11px] font-medium text-stone-700 text-left"
-                >
-                  <span>🗜️ 自动压小视频（720p 省 85% 空间 · 静音模式）</span>
-                  <span
-                    className={`ml-2 inline-flex h-4 w-8 shrink-0 items-center rounded-full p-0.5 transition ${
-                      autoCompressVideo ? 'bg-orange-500 justify-end' : 'bg-stone-300 justify-start'
-                    }`}
-                  >
-                    <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
-                  </span>
-                </button>
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-orange-300 bg-orange-50/70 py-3.5 text-xs font-bold text-orange-700 active:scale-[0.98] transition">
+                  <Camera className="h-4 w-4" />
+                  <span>从相册添加照片（一次最多 20 张）</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    disabled={uploading}
+                    onChange={handlePhotoFiles}
+                    className="hidden"
+                  />
+                </label>
 
                 <p className="text-[11px] leading-relaxed text-stone-400">
-                  💡 苹果实况图：直接点「选照片/实况」会导入高清静帧；如果想保留长按会动的 <strong>LIVE 效果</strong>，先在 iPhone 相册点实况图右上角「…」→「存储为视频」，再点「实况LIVE模式」先选照片再选该短视频即可！
+                  💡 选苹果实况图时，因 iOS 网页限制会自动取高清静帧保存（约 150KB/张，极速同步且免费空间够存 6,500+ 张）。
                 </p>
 
                 {uploadMsg && (
@@ -810,20 +616,14 @@ export const MomentsView: React.FC<MomentsViewProps> = ({
                             </>
                           ) : (
                             <>
-                              <div className="text-[10px] font-semibold text-amber-200">
-                                {task.stage === 'compressing' ? '压缩中' : '上传中'} {task.progress}%
-                              </div>
+                              <div className="text-xs font-bold text-white">{task.progress}%</div>
                               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/25">
                                 <div
-                                  className={`h-full rounded-full transition-all duration-150 ${
-                                    task.stage === 'compressing' ? 'bg-amber-400' : 'bg-orange-400'
-                                  }`}
+                                  className="h-full rounded-full bg-orange-400 transition-all duration-150"
                                   style={{ width: `${task.progress}%` }}
                                 />
                               </div>
-                              <div className="text-[9px] text-white/80">
-                                {task.kind === 'video' ? '视频' : task.kind === 'live' ? '实况' : '照片'} · {task.sizeLabel}
-                              </div>
+                              <div className="text-[9px] text-white/80">照片 · {task.sizeLabel}</div>
                             </>
                           )}
                         </div>

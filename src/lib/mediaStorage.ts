@@ -115,6 +115,37 @@ function uploadBlobToSupabase(
   });
 }
 
+/** 从 Supabase Storage 删除已上传的成长照片（需 Storage delete 策略，失败静默忽略） */
+export async function deleteCloudMediaUrls(
+  urls: string[],
+  config?: SyncConfig
+): Promise<void> {
+  if (!config?.supabaseUrl || !config?.supabaseAnonKey || urls.length === 0) return;
+  const base = config.supabaseUrl.replace(/\/+$/, '');
+  const marker = `/storage/v1/object/public/${MEDIA_BUCKET}/`;
+  const prefixes = urls
+    .map((u) => {
+      const idx = u.indexOf(marker);
+      return idx >= 0 ? decodeURIComponent(u.slice(idx + marker.length)) : null;
+    })
+    .filter((p): p is string => Boolean(p));
+
+  if (prefixes.length === 0) return;
+  try {
+    await fetch(`${base}/storage/v1/object/${MEDIA_BUCKET}`, {
+      method: 'DELETE',
+      headers: {
+        apikey: config.supabaseAnonKey,
+        Authorization: `Bearer ${config.supabaseAnonKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ prefixes }),
+    });
+  } catch {
+    // ignore cleanup error
+  }
+}
+
 export interface UploadedPhotoResult {
   url: string;
   storedInCloud: boolean;

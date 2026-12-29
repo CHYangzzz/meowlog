@@ -39,3 +39,10 @@ create policy "Allow anon upload cat-moments"
   on storage.objects for insert
   to anon, authenticated
   with check (bucket_id = 'cat-moments');
+
+drop policy if exists "Allow anon delete cat-moments" on storage.objects;
+
+create policy "Allow anon delete cat-moments"
+  on storage.objects for delete
+  to anon, authenticated
+  using (bucket_id = 'cat-moments');

@@ -32,6 +32,7 @@ import {
   saveState,
   syncWithSupabase,
 } from './lib/storage';
+import { deleteCloudMediaUrls } from './lib/mediaStorage';
 import { HomeView } from './components/HomeView';
 import { TimelineView } from './components/TimelineView';
 import { MomentsView } from './components/MomentsView';
@@ -408,6 +409,13 @@ export function App() {
 
   const handleDeleteMoment = (momentId: string) => {
     localDirtyRef.current = true;
+    const target = (state.moments ?? []).find((m) => m.id === momentId);
+    if (target) {
+      const urls = target.media
+        .flatMap((it) => [it.url, it.videoUrl])
+        .filter((u): u is string => Boolean(u));
+      void deleteCloudMediaUrls(urls, state.syncConfig);
+    }
     setState((prev) => ({
       ...prev,
       isSeed: false,

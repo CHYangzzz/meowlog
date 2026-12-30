@@ -3,8 +3,17 @@ import { Plus, Trash2, X } from 'lucide-react';
 import { FieldDefinition, FieldType, RecordTypeDefinition, ThemeColor } from '../types';
 import { COLOR_STYLES } from '../lib/defaults';
 
-const EMOJI_PRESETS = ['🧼', '🪥', '✂️', '🧶', '🐟', '💊', '🩺', '🚿', '🛏️', '🌡️', '📦', '⭐'];
-const COLORS: ThemeColor[] = ['orange', 'sky', 'emerald', 'amber', 'violet', 'rose', 'teal', 'indigo'];
+const EMOJI_PRESETS = [
+  '🪥', '🧼', '🫧', '🧽', '🪣', '🚿', '🛁', '🧹', '🧺', '🧻',
+  '✂️', '🪮', '👁️', '👂', '🐾', '🧴', '✨', '🩹', '🔦', '🩺',
+  '💊', '💉', '🌡️', '⚖️', '📏', '🏥', '💧', '🥣', '🍖', '🥫',
+  '🐟', '🍗', '🧶', '🪶', '🎾', '🪵', '🛏️', '📦', '💩', '⭐',
+];
+const COLORS: ThemeColor[] = [
+  'orange', 'amber', 'yellow', 'lime', 'emerald', 'teal',
+  'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple',
+  'fuchsia', 'pink', 'rose', 'red', 'slate', 'stone',
+];
 
 const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   number: '数值',
@@ -208,8 +217,8 @@ export const CustomTypeModal: React.FC<CustomTypeModalProps> = ({
 
           {/* 主题色 */}
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-stone-600">主题颜色</label>
-            <div className="flex gap-2">
+            <label className="mb-1.5 block text-xs font-semibold text-stone-600">主题颜色（18 色）</label>
+            <div className="flex flex-wrap gap-2">
               {COLORS.map((c) => (
                 <button
                   key={c}

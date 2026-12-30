@@ -19,13 +19,23 @@ export interface QuickPreset {
 
 export type ThemeColor =
   | 'sky'
-  | 'orange'
-  | 'emerald'
-  | 'amber'
+  | 'cyan'
+  | 'blue'
+  | 'indigo'
   | 'violet'
+  | 'purple'
+  | 'fuchsia'
+  | 'pink'
   | 'rose'
+  | 'red'
+  | 'orange'
+  | 'amber'
+  | 'yellow'
+  | 'lime'
+  | 'emerald'
   | 'teal'
-  | 'indigo';
+  | 'slate'
+  | 'stone';
 
 export interface RecordTypeDefinition {
   id: string;
